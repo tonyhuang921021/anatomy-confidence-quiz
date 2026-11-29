@@ -10,6 +10,8 @@ import {waitUntil} from '@vercel/functions';
 import { dispatchReplacementImages } from "@/lib/replacementFigures.cjs";
 import { createGenerationJournal } from "@/lib/generationResultJournal.cjs";
 import { hasUnresolvedPrimaryImage } from '@/lib/primaryImageDependency.cjs';
+import { acceptedReceipt, buildPilotInput, pilotProfile, readPilotImage, verifiedDraftTail, verifiedPilotFinal } from '@/lib/originalQuestionVision.cjs';
+import verifiedVisionReceipts from '@/data/verifiedOriginalQuestionVisionReceipts.json';
 import { uncertainPrimaryTeachingSource } from '@/lib/primaryTeachingSource';
 import {commonsSearch,readBoundedImage} from '@/lib/commonsFigureSource.cjs';
 import { imageWindowOpen, buildNeedsWithFallback, IMAGE_PROMPT, processSavedImages } from "@/lib/newExplanationFigures.cjs";
@@ -781,6 +783,8 @@ export async function POST(request: NextRequest) {
   const reviewedSourceCommit = "f379b49497467abc02d9203228d1956d13565eae";
   const reviewedManifestSha = createHash("sha256").update(JSON.stringify(Object.keys(reviewedIndex).sort()),"utf8").digest("hex");
   let canonicalPrompt = "";
+  let diagramImage: {profile: NonNullable<ReturnType<typeof pilotProfile>>; url: string} | null = null;
+  let diagramInput: ReturnType<typeof buildPilotInput>["input"] | null = null;
   let outputPolicy:ExplanationOutputPolicy|null=null;
   const requestStarted=Date.now();let delivery:any=null;
   const stages:Record<string,number>={};
@@ -854,7 +858,7 @@ export async function POST(request: NextRequest) {
     const outcome = await handleExplanation(body, {
       ...(sitewide||process.env.EXPLANATION_GENERATION_JOURNAL_ENABLED==='1'?createGenerationJournal({db,needsFor:async(response:any)=>{
         const q=resolveTrustedExplanationQuestion(body.question?.id);
-        return newFigures&&imageWindowOpen(process.env)&&await figureCaptureAllowed(db)&&q.ok?buildNeedsWithFallback(response.value?.explanation,response.value?.figureNeeds,q.question):null;
+        return (!diagramImage || response.value) && newFigures&&imageWindowOpen(process.env)&&await figureCaptureAllowed(db)&&q.ok?buildNeedsWithFallback(response.value?.explanation,response.value?.figureNeeds,q.question):null;
       }}):{}),
       isReviewed: async (id: string) => hasReviewedExplanation(id),
       auth: async (token: string | undefined) => {
@@ -870,9 +874,15 @@ export async function POST(request: NextRequest) {
         if (!found.ok) return null;
         const q = found.question;
         // Mark restrictions without blocking access to an existing shared row.
+        const hasUncertainSource=uncertainPrimaryTeachingSource(q);
+        const hasUnresolvedImage=hasUnresolvedPrimaryImage(q);
+        if (hasUnresolvedImage && !hasUncertainSource && !replacing && !found.requiresContext && !found.sharedContext) {
+          const profile=pilotProfile(q,model);
+          const url=profile ? await readPilotImage(profile) : null;
+          if (profile && url) diagramImage={profile,url};
+        }
         return {...q,trustedContext:found.sharedContext,requiresContext:found.requiresContext,
-          hasUncertainSource:uncertainPrimaryTeachingSource(q),
-          hasUnresolvedImage:hasUnresolvedPrimaryImage(q)};
+          hasUncertainSource,hasUnresolvedImage:hasUnresolvedImage&&!diagramImage};
       },
       prepare: async (q:any) => {
         const prepareStart=Date.now();const trustedContext = q.trustedContext;
@@ -880,7 +890,14 @@ export async function POST(request: NextRequest) {
         if (newFigures) canonicalPrompt += "\n" + IMAGE_PROMPT;
         const related = resolveTrustedRelatedQuestions(q.id);
         canonicalPrompt = appendTeachingContext(canonicalPrompt,related);
-        stages.promptPrepareMs=Date.now()-prepareStart;return Buffer.byteLength(canonicalPrompt,"utf8") <= 16000;
+        stages.promptPrepareMs=Date.now()-prepareStart;
+        if (Buffer.byteLength(canonicalPrompt,"utf8") > 16000) return false;
+        if (diagramImage && model) {
+          const exact=buildPilotInput(model,canonicalPrompt,diagramImage.profile,diagramImage.url);
+          if (!acceptedReceipt(exact,verifiedVisionReceipts)) return false;
+          diagramInput=exact.input;
+        }
+        return true;
       },
       readShared: reservedReads.read,
       reserve: reserveRequest,
@@ -939,13 +956,16 @@ export async function POST(request: NextRequest) {
       callProvider: async (args:any) => {
         const providerStart=Date.now();
         let raw="",last="",firstTextMs:number|null=null;
-        const result = await createOpenAIText(canonicalPrompt,outputPolicy?.maxOutputTokens??LEGACY_OUTPUT_TOKENS,args.model,args.mode,wantsStream ? delta=>{
+        const result = await createOpenAIText(diagramInput??canonicalPrompt,outputPolicy?.maxOutputTokens??LEGACY_OUTPUT_TOKENS,args.model,args.mode,wantsStream ? delta=>{
           raw+=delta;if(raw.length>MAX_EXPLANATION_TEXT_CHARS)throw Error("Provider output too large");
-          const text=safeTeachingDraft(explanationPrefix(raw));
+          const publicDraft=diagramImage ? verifiedDraftTail(raw,diagramImage.profile) : raw;
+          const text=safeTeachingDraft(explanationPrefix(publicDraft));
           if(text && text!==last){last=text;firstTextMs ??= Date.now()-requestStarted;emit({type:"draft",text,firstTextMs});}
         } : undefined);
         delivery={firstTextMs,providerMs:Date.now()-providerStart,preProviderMs:providerStart-requestStarted,model:result.servedModel,inputTokens:result.usage.inputTokens,outputTokens:result.usage.outputTokens};
-        const parseStart=Date.now();const parsed=parseExplanationPayload(result.text);const value=validPublicTeaching(parsed)?parsed:null;stages.payloadParseMs=Date.now()-parseStart;
+        const parseStart=Date.now();
+        const parsed=(!diagramImage || verifiedPilotFinal(result.text,diagramImage.profile)) ? parseExplanationPayload(result.text) : null;
+        const value=validPublicTeaching(parsed)?parsed:null;stages.payloadParseMs=Date.now()-parseStart;
         return {rawText:result.text,responseId:result.responseId,model:result.servedModel,usage:result.usageKnown && result.servedModel === args.model ? result.usage : null,value};
       },
       settle: async (g:any, seq:number, usage:any) => {

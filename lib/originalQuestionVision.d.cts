@@ -1,0 +1,12 @@
+import type { OpenAIUserInput } from './openai';
+type Profile = {kind:'washout'|'structures';path:string;mime:string;sha:string;answer:string;instruction:string};
+export const MODEL: string;
+export const PILOT: Readonly<Record<string, Profile>>;
+export function pilotProfile(q:{id:string;sourceType?:string;stemImage?:string;answer:string;optionImages?:unknown},model:string|undefined): Profile|null;
+export function readPilotImage(p:Profile,cwd?:string): Promise<string|null>;
+export function buildPilotInput(model:string,prompt:string,p:Profile,imageUrl:string): {model:string;input:OpenAIUserInput[]};
+export function canonicalDigest(request:{model:string;input:OpenAIUserInput[]}): string;
+export function acceptedReceipt(request:{model:string;input:OpenAIUserInput[]},receipts:Readonly<Record<string,number>>): boolean;
+export function evidenceMatches(p:Profile,value:unknown): boolean;
+export function verifiedDraftTail(text:string,p:Profile): string;
+export function verifiedPilotFinal(text:string,p:Profile): boolean;

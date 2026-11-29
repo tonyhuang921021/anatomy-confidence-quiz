@@ -1,4 +1,9 @@
 import { readJsonEvents } from "./explanationStream";
+export type OpenAIUserInput = {
+  role: "user";
+  content: ({type:"input_text";text:string}|{type:"input_image";detail:"high";image_url:string})[];
+};
+
 type ResponseContentItem = {
   type?: string;
   text?: string;
@@ -86,7 +91,7 @@ export async function createOpenAIAnalysis(prompt: string) {
 }
 
 export function buildOpenAITextRequest(
-  prompt: string,
+  prompt: string | OpenAIUserInput[],
   maxOutputTokens: number,
   model: string,
   reasoningEffort: "low" | "default" = "default"
@@ -108,7 +113,7 @@ export function buildOpenAITextRequest(
 }
 
 export async function createOpenAIText(
-  prompt: string,
+  prompt: string | OpenAIUserInput[],
   maxOutputTokens = 1800,
   modelOverride?: string,
   reasoningEffort: "low" | "default" = "default",
