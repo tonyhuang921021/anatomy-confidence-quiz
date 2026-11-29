@@ -28,3 +28,20 @@ test('a question with no source image behaves exactly as before',async()=>{
  const v={...q,id:'normal',stemImage:undefined,officialSource:undefined};
  assert.deepEqual(await check(v,hasUnresolvedPrimaryImage),await check(v,old));
 });
+test('verified 92-1 Q51 source reaches ordinary admission, not the actual false 422',async()=>{
+ const questions=require('../data/sources/moex_92_1_stage1_med2_questions.json').questions;
+ const q51=questions.find(q=>q.id==='MOEX-C117-092074-S5001-STAGE1-Q051');
+ const bytes=fs.readFileSync('public'+q51.stemImage);
+ assert.equal(require('node:crypto').createHash('sha256').update(bytes).digest('hex'),'6655d09eff5df6dc799e8f34f854c3ee78b44c8fb17a6664f8aee387f3e58696');
+ assert.deepEqual(await check(q51,old),['source_image_not_supported',0]);
+ assert.deepEqual(await check(q51,hasUnresolvedPrimaryImage),['isolated_reserve_reached',1]);
+ for(const v of [
+  ...questions.filter(v=>[50,52].includes(v.originalQuestionNumber)),
+  {...q51,stem:'如圖，'+q51.stem},
+  {...q51,options:{...q51.options,D:'其他'}},
+  {...q51,optionImages:{A:'/requires-diagram.webp'}},
+  {...q51,acceptedAnswers:['D','A']},
+  {...q51,officialSource:{...q51.officialSource,questionUrl:'https://example.com/changed'}},
+  {...q51,stemImage:'/different.webp'},
+ ])assert.deepEqual(await check(v,hasUnresolvedPrimaryImage),['source_image_not_supported',0]);
+});
