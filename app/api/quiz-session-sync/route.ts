@@ -295,6 +295,20 @@ async function fetchExistingAttemptSignatureMap(
   );
 }
 
+function answerEditConflictMetadata(
+  error: { code?: string; message?: string },
+  activeCheckpoint: boolean,
+  completedPayload: boolean
+) {
+  const message = error.code === "P0001" ? error.message : undefined;
+  const reason = message === "QUESTION_MISMATCH" ||
+    message === "SESSION_DISCARDED" ||
+    message === "BASELINE_CONFLICT" ? message : "other";
+  const stage = activeCheckpoint ? "active-checkpoint" :
+    completedPayload ? "completion-payload" : "session-sync";
+  return { reason, stage };
+}
+
 function formatError(error: unknown) {
   const code = typeof error === "object" && error && "code" in error ? String(error.code) : "";
   const message =
@@ -375,7 +389,10 @@ export async function POST(request: NextRequest) {
       if(process.env.QUIZ_ANSWER_EDITS_ENABLED!=="true")return NextResponse.json({ok:false,code:"ANSWER_EDIT_SYNC_DISABLED"},{status:503});
       for(const s of edited){
         const {data,error}=await supabase.rpc("sync_quiz_answer_edits",{p_owner:userId,p_row:buildSessionRowForCloud(userId,s,{includeAttemptsInPayload:true}),p_admit:process.env.QUIZ_ANSWER_EDITS_ADMISSION_ENABLED!=="false"});
-        if(error)return NextResponse.json({ok:false,code:"ANSWER_EDIT_CONFLICT",message:formatError(error)},{status:409});
+        if(error){
+          console.warn("quiz_answer_edit_conflict",answerEditConflictMetadata(error,body?.activeCheckpoint===true,Boolean(s.completedAt)));
+          return NextResponse.json({ok:false,code:"ANSWER_EDIT_CONFLICT",message:formatError(error)},{status:409});
+        }
         if(data?.conflict==="ENROLLMENT_PAUSED")return NextResponse.json({ok:false,code:data.conflict,message:"暫停接入新的仿國考回合；作答仍保留在本機，請稍後同步。",acceptedCanonicalSessions:canonicalSessions},{status:409,headers:{"Cache-Control":"no-store"}});
         if(data?.conflict)return NextResponse.json({ok:false,code:data.conflict,canonicalSessions:[data.canonical],acceptedCanonicalSessions:canonicalSessions},{status:409,headers:{"Cache-Control":"no-store"}});
         canonicalSessions.push(data as QuizSession);
