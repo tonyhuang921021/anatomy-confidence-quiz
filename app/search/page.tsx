@@ -4,7 +4,6 @@ import {requestExplanation} from "@/lib/explanationRequestClient";
 import { ExplanationGenerationStatus } from "@/components/ExplanationGenerationStatus";
 
 import { formatRocYear } from "@/lib/rocDate";
-import { getOfficialPaperDisplayCode } from "@/lib/officialPaperIdentity";
 
 
 import { useRouter, useSearchParams } from "next/navigation";
@@ -1174,12 +1173,6 @@ function SearchPageContent() {
                     </div>
                     <p className={`mt-3 whitespace-pre-wrap break-words text-base font-semibold leading-7 text-ink ${isExpanded ? "" : "line-clamp-2"}`}>
                       {renderedQuestion.stem}
-                    </p>
-                    <p className="mt-2 text-xs text-slate-500">
-                      {renderedQuestion.id}
-                      {getOfficialPaperDisplayCode(renderedQuestion)
-                        ? ` ・ ${getOfficialPaperDisplayCode(renderedQuestion)}`
-                        : ""}
                     </p>
                   </div>
                   <div className="flex w-full flex-wrap items-center gap-2 text-xs font-semibold sm:w-auto sm:shrink-0 sm:justify-end">

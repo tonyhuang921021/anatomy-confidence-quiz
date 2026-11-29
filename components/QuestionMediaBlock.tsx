@@ -43,6 +43,17 @@ function renderImage(src: string, alt: string, dimensions?: { width: number; hei
 
 export function QuestionStemMedia({ question, className }: QuestionStemMediaProps) {
   if (!question.stemImage) return null;
+  // This verified original is a text-only duplicate of the stem and every visible choice.
+  if (
+    question.id === "MOEX-C117-092074-S5001-STAGE1-Q051" &&
+    question.stemImage === "/question-media/moex-92-1-stage1-med2/MOEX-C117-092074-S5001-STAGE1-Q051.webp" &&
+    question.officialSource?.image === question.stemImage &&
+    question.stem.normalize("NFKC") === "下列何者無法減緩心跳速率?" &&
+    Object.keys(question.options).length === 4 &&
+    question.options.A === "Propranolol" && question.options.B === "Clonidine" &&
+    question.options.C === "Reserpine" && question.options.D === "Hydralazine" &&
+    !Object.values(question.optionImages ?? {}).some(Boolean)
+  ) return null;
   if (question.officialExam?.trackCode === "STAGE1" && ["092074", "092150", "093030", "093141", "094042", "094161"].includes(question.examCode ?? "")) {
     return <div className={className}><LegacySourceThumbnail src={question.stemImage} alt={`${question.id} 官方原題`} /></div>;
   }
