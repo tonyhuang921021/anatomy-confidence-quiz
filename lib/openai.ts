@@ -112,6 +112,20 @@ export function buildOpenAITextRequest(
   };
 }
 
+export async function countOpenAIInputTokens(input: OpenAIUserInput[], model: string): Promise<number | null> {
+  // The input_tokens endpoint counts this exact input and does not generate.
+  const response = await fetch("https://api.openai.com/v1/responses/input_tokens", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
+    body: JSON.stringify({model,input}),
+    cache: "no-store",
+    signal: AbortSignal.timeout(10_000)
+  });
+  if (!response.ok) {await response.body?.cancel();return null;}
+  const result = await response.json();
+  return Number.isSafeInteger(result.input_tokens) && result.input_tokens>0 ? result.input_tokens : null;
+}
+
 export async function createOpenAIText(
   prompt: string | OpenAIUserInput[],
   maxOutputTokens = 1800,

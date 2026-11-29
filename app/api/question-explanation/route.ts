@@ -10,8 +10,7 @@ import {waitUntil} from '@vercel/functions';
 import { dispatchReplacementImages } from "@/lib/replacementFigures.cjs";
 import { createGenerationJournal } from "@/lib/generationResultJournal.cjs";
 import { hasUnresolvedPrimaryImage } from '@/lib/primaryImageDependency.cjs';
-import { acceptedReceipt, buildPilotInput, pilotProfile, readPilotImage, verifiedDraftTail, verifiedPilotFinal } from '@/lib/originalQuestionVision.cjs';
-import verifiedVisionReceipts from '@/data/verifiedOriginalQuestionVisionReceipts.json';
+import { questionMedia, loadOfficialImages, officialImageInput, officialDraft } from '@/lib/officialQuestionMedia.cjs';
 import { uncertainPrimaryTeachingSource } from '@/lib/primaryTeachingSource';
 import {commonsSearch,readBoundedImage} from '@/lib/commonsFigureSource.cjs';
 import { imageWindowOpen, buildNeedsWithFallback, IMAGE_PROMPT, processSavedImages } from "@/lib/newExplanationFigures.cjs";
@@ -25,7 +24,7 @@ import { formatRocDate } from "@/lib/rocDate";
 import { hasReviewedExplanation } from "@/lib/reviewedExplanations";
 import { NextRequest, NextResponse } from "next/server";
 import { createClient } from "@supabase/supabase-js";
-import { createOpenAIText, getOpenAIModel, isOpenAIConfigured } from "@/lib/openai";
+import { countOpenAIInputTokens, createOpenAIText, getOpenAIModel, isOpenAIConfigured, type OpenAIUserInput } from "@/lib/openai";
 import { getActiveAIAccountBan } from "@/lib/aiAccountBan";
 import {
   normalizeQuestionExplanationPayload,
@@ -783,8 +782,8 @@ export async function POST(request: NextRequest) {
   const reviewedSourceCommit = "f379b49497467abc02d9203228d1956d13565eae";
   const reviewedManifestSha = createHash("sha256").update(JSON.stringify(Object.keys(reviewedIndex).sort()),"utf8").digest("hex");
   let canonicalPrompt = "";
-  let diagramImage: {profile: NonNullable<ReturnType<typeof pilotProfile>>; url: string} | null = null;
-  let diagramInput: ReturnType<typeof buildPilotInput>["input"] | null = null;
+  let sourceMedia: ReturnType<typeof questionMedia> | null = null;
+  let imageInput: OpenAIUserInput[] | null = null;
   let outputPolicy:ExplanationOutputPolicy|null=null;
   const requestStarted=Date.now();let delivery:any=null;
   const stages:Record<string,number>={};
@@ -828,6 +827,19 @@ export async function POST(request: NextRequest) {
           const probe=await db.rpc('figure_text_result_recover',{p_id:operationId,p_actor:actor});
           if(probe.error || probe.data?.status!=='missing')return {ok:false,code:'result_journal_unavailable'};
         }
+        // Free exact count after account/admission checks, before creating a
+        // reservation: an unstarted reservation cannot be safely closed.
+        if (sourceMedia?.slots.length) {
+          try {
+            const loaded = await measured('sourceImagesMs',()=>loadOfficialImages(sourceMedia!.slots));
+            if (!loaded) return {ok:false,code:'source_image_not_supported'};
+            const candidate = officialImageInput(canonicalPrompt,loaded,sourceMedia.necessary);
+            const count = await measured('imageInputCountMs',()=>countOpenAIInputTokens(candidate,model!));
+            if (!count) return {ok:false,code:'guard_unavailable'};
+            if (count>16000) return {ok:false,code:'source_image_not_supported'};
+            imageInput=candidate;
+          } catch {return {ok:false,code:'guard_unavailable'};}
+        }
         const id = operationId || generationOperationId || crypto.randomUUID();
         if(operationId)replacementReservationAttempted=true;
         if(generationOperationId)generationReservationAttempted=true;
@@ -858,7 +870,7 @@ export async function POST(request: NextRequest) {
     const outcome = await handleExplanation(body, {
       ...(sitewide||process.env.EXPLANATION_GENERATION_JOURNAL_ENABLED==='1'?createGenerationJournal({db,needsFor:async(response:any)=>{
         const q=resolveTrustedExplanationQuestion(body.question?.id);
-        return (!diagramImage || response.value) && newFigures&&imageWindowOpen(process.env)&&await figureCaptureAllowed(db)&&q.ok?buildNeedsWithFallback(response.value?.explanation,response.value?.figureNeeds,q.question):null;
+        return (!imageInput || response.value) && newFigures&&imageWindowOpen(process.env)&&await figureCaptureAllowed(db)&&q.ok?buildNeedsWithFallback(response.value?.explanation,response.value?.figureNeeds,q.question):null;
       }}):{}),
       isReviewed: async (id: string) => hasReviewedExplanation(id),
       auth: async (token: string | undefined) => {
@@ -874,15 +886,12 @@ export async function POST(request: NextRequest) {
         if (!found.ok) return null;
         const q = found.question;
         // Mark restrictions without blocking access to an existing shared row.
-        const hasUncertainSource=uncertainPrimaryTeachingSource(q);
-        const hasUnresolvedImage=hasUnresolvedPrimaryImage(q);
-        if (hasUnresolvedImage && !hasUncertainSource && !replacing && !found.requiresContext && !found.sharedContext) {
-          const profile=pilotProfile(q,model);
-          const url=profile ? await readPilotImage(profile) : null;
-          if (profile && url) diagramImage={profile,url};
-        }
-        return {...q,trustedContext:found.sharedContext,requiresContext:found.requiresContext,
-          hasUncertainSource,hasUnresolvedImage:hasUnresolvedImage&&!diagramImage};
+        // This changes initial generation only. Explicit owner replacements
+        // retain the existing reviewed/crop/permission contract.
+        sourceMedia=replacing?null:questionMedia(q);
+        return {...q,options:sourceMedia?.options??q.options,trustedContext:found.sharedContext,requiresContext:found.requiresContext,
+          hasUncertainSource:uncertainPrimaryTeachingSource(q),
+          hasUnresolvedImage:sourceMedia?.invalid??hasUnresolvedPrimaryImage(q)};
       },
       prepare: async (q:any) => {
         const prepareStart=Date.now();const trustedContext = q.trustedContext;
@@ -891,13 +900,7 @@ export async function POST(request: NextRequest) {
         const related = resolveTrustedRelatedQuestions(q.id);
         canonicalPrompt = appendTeachingContext(canonicalPrompt,related);
         stages.promptPrepareMs=Date.now()-prepareStart;
-        if (Buffer.byteLength(canonicalPrompt,"utf8") > 16000) return false;
-        if (diagramImage && model) {
-          const exact=buildPilotInput(model,canonicalPrompt,diagramImage.profile,diagramImage.url);
-          if (!acceptedReceipt(exact,verifiedVisionReceipts)) return false;
-          diagramInput=exact.input;
-        }
-        return true;
+        return Buffer.byteLength(canonicalPrompt,"utf8") <= 16000;
       },
       readShared: reservedReads.read,
       reserve: reserveRequest,
@@ -956,15 +959,15 @@ export async function POST(request: NextRequest) {
       callProvider: async (args:any) => {
         const providerStart=Date.now();
         let raw="",last="",firstTextMs:number|null=null;
-        const result = await createOpenAIText(diagramInput??canonicalPrompt,outputPolicy?.maxOutputTokens??LEGACY_OUTPUT_TOKENS,args.model,args.mode,wantsStream ? delta=>{
+        const result = await createOpenAIText(imageInput??canonicalPrompt,outputPolicy?.maxOutputTokens??LEGACY_OUTPUT_TOKENS,args.model,args.mode,wantsStream ? delta=>{
           raw+=delta;if(raw.length>MAX_EXPLANATION_TEXT_CHARS)throw Error("Provider output too large");
-          const publicDraft=diagramImage ? verifiedDraftTail(raw,diagramImage.profile) : raw;
+          const publicDraft=imageInput ? officialDraft(raw,sourceMedia!.necessary) : raw;
           const text=safeTeachingDraft(explanationPrefix(publicDraft));
           if(text && text!==last){last=text;firstTextMs ??= Date.now()-requestStarted;emit({type:"draft",text,firstTextMs});}
         } : undefined);
         delivery={firstTextMs,providerMs:Date.now()-providerStart,preProviderMs:providerStart-requestStarted,model:result.servedModel,inputTokens:result.usage.inputTokens,outputTokens:result.usage.outputTokens};
         const parseStart=Date.now();
-        const parsed=(!diagramImage || verifiedPilotFinal(result.text,diagramImage.profile)) ? parseExplanationPayload(result.text) : null;
+        const parsed=(!imageInput || officialDraft(result.text,sourceMedia!.necessary)) ? parseExplanationPayload(result.text) : null;
         const value=validPublicTeaching(parsed)?parsed:null;stages.payloadParseMs=Date.now()-parseStart;
         return {rawText:result.text,responseId:result.responseId,model:result.servedModel,usage:result.usageKnown && result.servedModel === args.model ? result.usage : null,value};
       },
@@ -1031,7 +1034,7 @@ export async function POST(request: NextRequest) {
       replacement_unavailable:"替換功能尚未啟用，原詳解仍可閱讀。",
       invalid_id:"題號不足，無法產生詳解。", authentication_required:"請登入後再使用。",
       untrusted_question:"此題尚無可驗證的官方或站內來源，不會使用客戶端題文生成。",
-      trusted_context_missing:"此題缺少可驗證的承上題情境。", source_image_not_supported:"此題需要原圖判讀，請先使用原題及既有詳解。",
+      trusted_context_missing:"此題缺少可驗證的承上題情境。", source_image_not_supported:"這題目前無法讀取完整原圖，尚未開始生成。",
       trusted_question_incomplete:"這題的題文、選項或答案仍有待核內容，暫不生成新詳解；既有詳解保留。",
       sitewide_admission_unavailable:"詳解接單狀態暫時無法確認，尚未開始生成。既有詳解保留。",
       generation_journal_unavailable:"無法讀取先前生成紀錄，尚未開始新生成。既有請求不會重送。",

@@ -3,10 +3,6 @@ const nextConfig = {
   reactStrictMode: true,
   experimental: {
     outputFileTracingIncludes: {
-      "/api/question-explanation": [
-        "./public/question-media/MOEX-104090-6301-Q013.png",
-        "./public/question-media/moex-96-1-med2/MOEX-096040-2101-Q053.webp"
-      ],
       "/api/owner/parasitology-review": [
         "./data/owner/parasitology_board_review_interactive_v2.html"
       ],
