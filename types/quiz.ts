@@ -41,6 +41,8 @@ export type Question = {
     height: number;
     scope: string | null;
     answerNote?: string | null;
+    /** Source audit certifies that this exact crop only repeats the complete transcript. */
+    explanationInput?: { kind: 'complete_text_facsimile'; path: string; assetSha256: string; stemSha256: string; optionsSha256: string };
     transcriptionNotice?: string;
     displayNotice?: string;
   };

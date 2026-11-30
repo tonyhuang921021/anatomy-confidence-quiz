@@ -1049,6 +1049,7 @@
         "page": 3,
         "endPage": 3,
         "image": "/question-media/moex-94-1-stage1-med2/MOEX-C217-094042-S5001-STAGE1-Q020.webp",
+        "explanationInput": {"kind":"complete_text_facsimile","path":"/question-media/moex-94-1-stage1-med2/MOEX-C217-094042-S5001-STAGE1-Q020.webp","assetSha256":"8180e359e353afc7f797d8ce7e270185625c26a31430a72c1572261596c48fcf","stemSha256":"a7b6bbbb3ff1a2ef13d06db8e999251cb502e2213645f6bbcef30288a98f12df","optionsSha256":"2a28a3aea381135b454e9b72bdd0ba87bbadb6b6df0320269bfae86f9f312af0"},
         "width": 1106,
         "height": 108,
         "scope": "生理學、生物化學、藥理學及公共衛生學",
