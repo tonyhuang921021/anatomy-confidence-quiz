@@ -1,4 +1,4 @@
-import {validatedOutputPolicy,outputUsageCost,LEGACY_OUTPUT_TOKENS,MAX_EXPLANATION_TEXT_CHARS,type ExplanationOutputPolicy} from '@/lib/explanationOutputPolicy';
+import {validatedOutputPolicy, matchesExplanationServedModel, HEALTHCARE_EXPLANATION_MODEL,outputUsageCost,LEGACY_OUTPUT_TOKENS,MAX_EXPLANATION_TEXT_CHARS,type ExplanationOutputPolicy} from '@/lib/explanationOutputPolicy';
 import {discoverPmcFigures} from '@/lib/pmcFigureSource.cjs';
 import {createFinalFigureReviewer} from "@/lib/finalFigureRuntime.cjs";
 import {authorizationWindow} from "@/lib/authorizationWindow.cjs";
@@ -810,7 +810,7 @@ export async function POST(request: NextRequest) {
         const windowState=authorizationWindow(process.env.QUESTION_EXPLANATION_RUN_UNTIL);
         if(!boundedCash && windowState==="missing")return {ok:false,code:"safe_configuration_missing"};
         if(!boundedCash && windowState==="expired")return {ok:false,code:"run_window_expired"};
-        if (!serviceRole || !isOpenAIConfigured() || (!promoVerified && !boundedCash) || !["gpt-6.1-sol","gpt-6.1-terra"].includes(model || "") || (model === "gpt-6.1-terra" && mode !== "default") ||
+        if (!serviceRole || !isOpenAIConfigured() || (!promoVerified && !boundedCash) || !["gpt-6.1-sol","gpt-6.1-terra",HEALTHCARE_EXPLANATION_MODEL].includes(model || "") || (model === HEALTHCARE_EXPLANATION_MODEL && !sitewide) || (["gpt-6.1-terra",HEALTHCARE_EXPLANATION_MODEL].includes(model || "") && mode !== "default") ||
             !["low","default"].includes(mode) || !pricingRevision || !Number.isSafeInteger(inRate) || inRate <= 0 ||
             !Number.isSafeInteger(outRate) || outRate <= 0) return {ok:false,code:"safe_configuration_missing"};
         // Do not use the legacy helper's missing-table fail-open behaviour.
@@ -843,7 +843,7 @@ export async function POST(request: NextRequest) {
         const id = operationId || generationOperationId || crypto.randomUUID();
         if(operationId)replacementReservationAttempted=true;
         if(generationOperationId)generationReservationAttempted=true;
-        const {data,error} = await measured("reserveMs",()=>withServerTimeout(db.rpc(sitewide?'explanation_reserve_full_output':operationId ? "ai_guard_reserve_replacement" : figureQueue ? "figure_guard_reserve" : "ai_guard_reserve",{p_id:id,p_actor:actor,p_question:questionId,p_manifest_sha256:reviewedManifestSha,p_source_commit:reviewedSourceCommit,...(sitewide?{p_action:operationId?'replace':'generate',p_base_version:baseVersion??null}:operationId?{p_base_version:baseVersion}:{})}),1600,"預算預留逾時"));
+        const {data,error} = await measured("reserveMs",()=>withServerTimeout(db.rpc(sitewide?'explanation_reserve_full_output':operationId ? "ai_guard_reserve_replacement" : figureQueue ? "figure_guard_reserve" : "ai_guard_reserve",{p_id:id,p_actor:actor,p_question:questionId,p_manifest_sha256:reviewedManifestSha,p_source_commit:reviewedSourceCommit,...(sitewide?{p_action:model===HEALTHCARE_EXPLANATION_MODEL?(operationId?'replace_healthcare':'generate_healthcare'):(operationId?'replace':'generate'),p_base_version:baseVersion??null}:operationId?{p_base_version:baseVersion}:{})}),1600,"預算預留逾時"));
         if (error || data !== "reserved") {if(operationId && !error && typeof data==="string")replacementReservationAttempted=false;if(generationOperationId && !error && typeof data==="string")generationReservationAttempted=false;return {ok:false,code:typeof data === "string" ? data : "reservation_unavailable"};}
         // Reservation is committed. These independent reads run together;
         // neither is skipped, and start_call still follows full grant validation.
@@ -969,7 +969,10 @@ export async function POST(request: NextRequest) {
         const parseStart=Date.now();
         const parsed=(!imageInput || officialDraft(result.text,sourceMedia!.necessary)) ? parseExplanationPayload(result.text) : null;
         const value=validPublicTeaching(parsed)?parsed:null;stages.payloadParseMs=Date.now()-parseStart;
-        return {rawText:result.text,responseId:result.responseId,model:result.servedModel,usage:result.usageKnown && result.servedModel === args.model ? result.usage : null,value};
+        const identityMatches=matchesExplanationServedModel(args.model,result.servedModel,outputPolicy);
+        return {rawText:result.text,responseId:result.responseId,model:identityMatches?args.model:result.servedModel,
+          ...(identityMatches&&result.servedModel!==args.model?{providerModel:result.servedModel}:{}),
+          usage:result.usageKnown && identityMatches ? result.usage : null,value};
       },
       settle: async (g:any, seq:number, usage:any) => {
         // A provider-side bound violation makes the estimate unsafe for every
