@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { createPortal } from "react-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "@/components/AuthProvider";
 import { WrongQuestionPdfExport } from "@/components/WrongQuestionPdfExport";
@@ -454,7 +455,7 @@ export default function ReviewPage() {
         </div>
       </div>
 
-      {isFullscreenReview ? (
+      {isFullscreenReview && typeof document !== "undefined" ? createPortal(
         <div
           className={`fixed inset-0 z-[140] bg-[color:var(--bg-base)] transition-opacity duration-300 ease-out overscroll-none sm:hidden ${
             isFullscreenReviewVisible ? "opacity-100" : "opacity-0"
@@ -498,7 +499,8 @@ export default function ReviewPage() {
               />
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       ) : null}
     </main>
   );
