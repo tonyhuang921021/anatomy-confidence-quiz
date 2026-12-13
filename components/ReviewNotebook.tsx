@@ -8,6 +8,7 @@ import { formatRocDate } from "@/lib/rocDate";
 
 import Link from "next/link";
 import { type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { ChapterSelect } from "@/components/ChapterSelect";
 import { CopyQuestionPromptButton } from "@/components/CopyQuestionPromptButton";
 import { QuestionAiMetadataBadges } from "@/components/QuestionAiMetadataBadges";
 import { getCloudSyncRetryDelayMs } from "@/lib/cloudSyncWriteGuard";
@@ -612,6 +613,12 @@ type ReviewNotebookProps = {
   manualEditScope?: string;
   completionThreshold?: ReviewCompletionThreshold;
   emptyMessage?: string;
+  chapterFilter?: {
+    value: string;
+    options: { value: string; label: string }[];
+    onChange: (value: string) => void;
+    questionIds: ReadonlySet<string> | null;
+  };
   selectedSubjects?: SubjectName[];
   onSelectedSubjectsChange?: (subjects: SubjectName[]) => void;
 };
@@ -630,6 +637,7 @@ export function ReviewNotebook({
   headerAction,
   manualEditScope,
   completionThreshold,
+  chapterFilter,
   selectedSubjects: controlledSelectedSubjects,
   onSelectedSubjectsChange,
   emptyMessage = "目前還沒有累積錯題或低信心題，先去刷一輪題目吧。"
@@ -705,12 +713,16 @@ export function ReviewNotebook({
       ) as SubjectName[],
     [renderedItems]
   );
+  const chapterIds = chapterFilter?.questionIds;
   const filteredItems = useMemo(
     () =>
       selectedSubjects.length === 0
         ? renderedItems
-        : renderedItems.filter((item) => selectedSubjects.includes(item.renderedQuestion.subject)),
-    [renderedItems, selectedSubjects]
+        : renderedItems.filter((item) =>
+            selectedSubjects.includes(item.renderedQuestion.subject) &&
+            (!chapterIds || chapterIds.has(item.question.id))
+          ),
+    [chapterIds, renderedItems, selectedSubjects]
   );
   const unresolvedItems = useMemo(
     () =>
@@ -810,7 +822,7 @@ export function ReviewNotebook({
         resolved: 40
       };
     });
-  }, [questionIdsKey, selectedSubjectsKey]);
+  }, [chapterFilter?.value, questionIdsKey, selectedSubjectsKey]);
 
   useEffect(() => {
     if (controlledSelectedSubjects !== undefined) return;
@@ -1365,13 +1377,25 @@ export function ReviewNotebook({
                 })}
               </div>
               <div className="flex flex-wrap items-center justify-between gap-3">
-                <p className="text-xs text-slate-500">
-                  {selectedSubjects.length === 0
-                    ? "目前顯示全部科目的錯題與低信心題。"
-                    : `目前只顯示 ${selectedSubjects.join("、")}。`}
-                </p>
+                {chapterFilter ? (
+                  <label className="flex w-full min-w-0 items-center gap-3 text-sm font-semibold text-slate-600 sm:w-auto sm:flex-1">
+                    <span className="shrink-0">章節篩選</span>
+                    <ChapterSelect
+                      value={chapterFilter.value}
+                      options={chapterFilter.options}
+                      onChange={chapterFilter.onChange}
+                      className="min-h-11 min-w-0 flex-1 truncate rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-800 focus:border-brand-500 focus:ring-2 focus:ring-brand-100 sm:max-w-sm"
+                    />
+                  </label>
+                ) : (
+                  <p className="text-xs text-slate-500">
+                    {selectedSubjects.length === 0
+                      ? "目前顯示全部科目的錯題與低信心題。"
+                      : `目前只顯示 ${selectedSubjects.join("、")}。`}
+                  </p>
+                )}
                 <Link
-                  href={effectiveStartHref}
+                  href={chapterIds && !unresolvedItems.length ? "#practice-review" : effectiveStartHref}
                   onClick={(event) => {
                     if (unresolvedItems.length === 0) {
                       event.preventDefault();

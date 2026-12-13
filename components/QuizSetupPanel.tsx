@@ -8,6 +8,7 @@ import { formatRocYear } from "@/lib/rocDate";
 
 import { useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { ChapterSelect } from "@/components/ChapterSelect";
 import { useAuth } from "@/components/AuthProvider";
 import { SelectedSimulationPaperPanel } from "@/components/SelectedSimulationPaperPanel";
 import { PastPaperCard } from "@/components/PastPaperCard";
@@ -466,18 +467,11 @@ export function QuizSetupPanel({
             <div className="quiz-setup-group">
               <p className="text-sm font-medium text-slate-500">聚焦章節 / 小節（選填）</p>
               <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                <select
+                <ChapterSelect
                   value={settings.chapter ?? ""}
-                  onChange={(event) => updateSettings({ chapter: event.target.value || undefined })}
-                  className="min-h-12 rounded-2xl border border-slate-200 bg-white px-4 py-3 text-sm text-slate-800 outline-none"
-                >
-                  <option value="">全部章節</option>
-                  {chaptersWithQuestions.map((item) => (
-                    <option key={item.chapter} value={item.chapter}>
-                      {item.chapter}
-                    </option>
-                  ))}
-                </select>
+                  options={chaptersWithQuestions.map(({ chapter }) => ({ value: chapter, label: chapter }))}
+                  onChange={(chapter) => updateSettings({ chapter: chapter || undefined })}
+                />
                 <select
                   value={settings.section ?? ""}
                   onChange={(event) => updateSettings({ section: event.target.value || undefined })}

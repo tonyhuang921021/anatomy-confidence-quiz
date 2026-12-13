@@ -16,6 +16,7 @@ import {
 } from "@/components/ReviewNotebook";
 import { applyQuestionClassificationOverride, getQuestionBankBySubjectFilter } from "@/data/med1QuestionBank";
 import { loadConfirmedQuestionClassificationOverrides } from "@/lib/cloudSync";
+import { buildProgressBlocks } from "@/lib/progressMetrics";
 import { buildNewQuizHref } from "@/lib/startSettingsUrl";
 import {
   DEFAULT_REVIEW_YEAR_RANGE,
@@ -143,6 +144,7 @@ function loadReviewCompletedSessions() {
 export default function ReviewPage() {
   const [practiceItems, setPracticeItems] = useState<ReviewQuestionItem[]>([]);
   const [selectedSubjects, setSelectedSubjects] = useState<SubjectName[]>([]);
+  const [selectedChapter, setSelectedChapter] = useState("");
   const [latestReviewAttemptByQuestionId, setLatestReviewAttemptByQuestionId] = useState<
     ReadonlyMap<string, string>
   >(() => new Map());
@@ -300,22 +302,57 @@ export default function ReviewPage() {
     setIsFullscreenReview(true);
   }
 
+  function handleSubjectsChange(subjects: SubjectName[]) {
+    setSelectedSubjects(subjects);
+    setSelectedChapter("");
+  }
+
+  // Use the same groups as progress practice. Keep options across year changes
+  // so an empty intersection never falls back to a wider review pool.
+  const chapters = useMemo(
+    () => selectedSubjects.flatMap((subject) => {
+      const wrongQuestions = practiceItems
+        .filter((item) => item.question.subject === subject && item.history.wrong > 0)
+        .map((item) => item.question);
+      return buildProgressBlocks(wrongQuestions, []).map((block) => ({
+        value: encodeURIComponent(block.key),
+        label: selectedSubjects.length > 1 ? `${subject} · ${block.label}` : block.label,
+        questionIds: block.questionIds
+      }));
+    }),
+    [practiceItems, selectedSubjects]
+  );
+  const chapterIds = useMemo(() => {
+    if (!selectedChapter) return null;
+    return new Set(chapters.find((chapter) => chapter.value === selectedChapter)?.questionIds);
+  }, [chapters, selectedChapter]);
+  const chapterFilter = selectedChapter || chapters.length ? {
+    value: selectedChapter,
+    options: selectedChapter && !chapterIds?.size
+      ? [...chapters, { value: selectedChapter, label: "此章節已無錯題" }]
+      : chapters,
+    onChange: setSelectedChapter,
+    questionIds: chapterIds
+  } : undefined;
+  const scopedPracticeItems = useMemo(
+    () => chapterIds ? practiceItems.filter((item) => chapterIds.has(item.question.id)) : practiceItems,
+    [chapterIds, practiceItems]
+  );
+  const startLabel = selectedChapter
+    ? "複習所選章節"
+    : selectedSubjects.length ? "複習所選科目" : "複習全部科目";
+
   const allUnresolvedPracticeItems = useMemo(
-    () => getUnresolvedReviewItems(practiceItems, manualReviewState, reviewCompletionThreshold),
-    [manualReviewState, practiceItems, reviewCompletionThreshold]
+    () => getUnresolvedReviewItems(scopedPracticeItems, manualReviewState, reviewCompletionThreshold),
+    [manualReviewState, scopedPracticeItems, reviewCompletionThreshold]
   );
   const yearFilteredPracticeItems = useMemo(
     () => filterReviewItemsByYear(practiceItems, reviewYearRange),
     [practiceItems, reviewYearRange]
   );
   const unresolvedPracticeItems = useMemo(
-    () =>
-      getUnresolvedReviewItems(
-        yearFilteredPracticeItems,
-        manualReviewState,
-        reviewCompletionThreshold
-      ),
-    [manualReviewState, reviewCompletionThreshold, yearFilteredPracticeItems]
+    () => filterReviewItemsByYear(allUnresolvedPracticeItems, reviewYearRange),
+    [allUnresolvedPracticeItems, reviewYearRange]
   );
   const reviewCount = unresolvedPracticeItems.length;
   const lowConfidenceCount = unresolvedPracticeItems.filter((item) => item.history.lowConfidence > 0).length;
@@ -352,7 +389,7 @@ export default function ReviewPage() {
         poolLabel="散題待複習題庫"
         startAction={
           <Link
-            href={getPracticeReviewHref(unresolvedPracticeItems)}
+            href={reviewCount ? getPracticeReviewHref(unresolvedPracticeItems) : "#practice-review"}
             onClick={(event) => {
               if (unresolvedPracticeItems.length === 0) {
                 event.preventDefault();
@@ -367,7 +404,7 @@ export default function ReviewPage() {
                 : "bg-brand-600 text-white hover:bg-brand-700"
             }`}
           >
-            複習全部科目 · {unresolvedPracticeItems.length} 題
+            {selectedChapter ? "複習所選章節" : "複習全部科目"} · {unresolvedPracticeItems.length} 題
           </Link>
         }
       />
@@ -387,10 +424,13 @@ export default function ReviewPage() {
         <div id="practice-review" className="scroll-mt-24">
           <ReviewNotebook
             title="散題待複習題庫"
-            description="錯題和沒信心題分開整理；按開始複習會一起帶進同一回合。"
-            startLabel={selectedSubjects.length ? "複習所選科目" : "複習全部科目"}
+            description={selectedChapter
+              ? "僅包含這個章節曾答錯的題目。"
+              : "錯題和沒信心題分開整理；按開始複習會一起帶進同一回合。"}
+            startLabel={startLabel}
             selectedSubjects={selectedSubjects}
-            onSelectedSubjectsChange={setSelectedSubjects}
+            onSelectedSubjectsChange={handleSubjectsChange}
+            chapterFilter={chapterFilter}
             getStartHref={getPracticeReviewHref}
             onStartReview={handleStartPracticeReview}
             items={yearFilteredPracticeItems}
@@ -442,9 +482,10 @@ export default function ReviewPage() {
               <ReviewNotebook
                 title="散題待複習題庫"
                 description="手機滿版複習模式。看完可按右上角返回頁面。"
-                startLabel={selectedSubjects.length ? "複習所選科目" : "複習全部科目"}
+                startLabel={startLabel}
                 selectedSubjects={selectedSubjects}
-                onSelectedSubjectsChange={setSelectedSubjects}
+                onSelectedSubjectsChange={handleSubjectsChange}
+                chapterFilter={chapterFilter}
                 getStartHref={getPracticeReviewHref}
                 onStartReview={handleStartPracticeReview}
                 items={yearFilteredPracticeItems}
