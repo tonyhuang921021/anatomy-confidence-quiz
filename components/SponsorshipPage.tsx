@@ -5,19 +5,20 @@ import { Heart } from "lucide-react";
 import { useState } from "react";
 import expenses from "@/lib/sponsorship/expenses.json";
 import { SponsorshipInformation } from "@/components/SponsorshipInformation";
+import { SponsorshipPublicDonors } from "@/components/SponsorshipPublicDonors";
 import { SponsorshipDonorListPreview } from "@/components/SponsorshipDonorListPreview";
 
 const money = (amount: number) => `US$ ${amount.toFixed(2)}`;
 const twd = (amount: number) => `NT$ ${(amount * expenses.conversion.rate).toLocaleString("zh-TW", {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 const records = [...expenses.records].sort((a, b) => b.date.localeCompare(a.date));
 
-export function SponsorshipPage() {
+export function SponsorshipPage({paymentEnabled=false}:{paymentEnabled?:boolean}) {
   const [provider, setProvider] = useState("all");
 
   return (
     <main id="main-content" className="shell sponsorship-page">
-      <div className="breadcrumb"><Link href="/">首頁</Link> / 贊助與支出 <span className="preview-label">付款尚未開放</span></div>
-      <section className="donor-first" aria-label="贊助者名單"><SponsorshipDonorListPreview /></section>
+      <div className="breadcrumb"><Link href="/">首頁</Link> / 贊助與支出 {!paymentEnabled&&<span className="preview-label">付款尚未開放</span>}</div>
+      <section className="donor-first" aria-label="贊助者名單">{paymentEnabled?<SponsorshipPublicDonors/>:<SponsorshipDonorListPreview/>}</section>
       <SponsorshipInformation />
       <section className="support-entry" aria-label="贊助說明與入口">
         <Link className="support-entry-button" href="/sponsorship/support">前往填寫贊助 <span aria-hidden="true">→</span></Link>

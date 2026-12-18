@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import { SponsorshipPage } from "@/components/SponsorshipPage";
 import "./sponsorship.css";
+import {sponsorshipRelease} from "@/lib/sponsorship/public-release";
+export const dynamic="force-dynamic";
 import "./donor-preview.css";
 
 export const metadata: Metadata = {
@@ -10,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <SponsorshipPage />;
+  return <SponsorshipPage paymentEnabled={sponsorshipRelease()==="public"} />;
 }

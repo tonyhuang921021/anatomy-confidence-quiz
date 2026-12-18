@@ -27,3 +27,12 @@
 
 .sponsorship-page .information-copy a { overflow-wrap:anywhere; }
 .sponsorship-page .amount-error { color:var(--danger-main); margin:8px 0 0; font-size:13px; }
+
+.sponsorship-page .pull-primary:not(:disabled){color:#fff;background:var(--brand)}
+html[data-theme="dark"] .sponsorship-page .pull-primary:not(:disabled){color:var(--dark-on-action);background:var(--dark-action)}
+.sponsorship-page .pull-secondary{border:1px solid var(--line);color:var(--ink);background:transparent;border-radius:8px;padding:8px 12px;margin-top:12px;min-height:44px}
+.sponsorship-page .pull-result h2{margin-bottom:18px}
+.sponsorship-page .pull-result a{display:block;color:var(--brand);margin-top:16px}
+.sponsorship-page .pull-privacy{margin:0 0 12px}
+.sponsorship-page .pull-privacy>summary{font-size:14px;color:var(--ink)}
+.sponsorship-page .pull-result .pull-success{padding:12px 14px;background:var(--brand-tint);border-radius:8px;color:var(--brand);font-size:15px;font-weight:600}

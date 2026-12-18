@@ -59,25 +59,25 @@ export function SponsorshipDonorPreferences({ amount, disabled = false, testOnly
   }
 
   return <section className="donor-preferences" aria-labelledby={`${id}-heading`}>
-    <div className="donor-preferences-heading"><h3 id={`${id}-heading`}>你想怎麼被看見？</h3><span>{saveWithCheckout ? "建立訂單時儲存" : "公開設定"}</span></div>
-    <p className="donor-preferences-note">公開名稱與金額分開決定，預設都不公開。兩項都未勾選時，這筆贊助不會出現在公開名單。</p>
+    <div className="donor-preferences-heading"><h3 id={`${id}-heading`}>贊助名單要顯示什麼？</h3><span>{saveWithCheckout ? "建立訂單時儲存" : "公開設定"}</span></div>
+    <p className="donor-preferences-note">預設不公開。只勾金額會顯示「匿名支持者」。</p>
     <fieldset className="donor-identity" disabled={disabled}>
-      <legend>顯示身分</legend>
+      <legend>名單上的名字</legend>
       <label><input type="radio" name={`${id}-identity`} checked={anonymous} onChange={() => chooseAnonymous(true)} />匿名</label>
-      <label><input type="radio" name={`${id}-identity`} checked={!anonymous} onChange={() => chooseAnonymous(false)} />自訂顯示名稱</label>
+      <label><input type="radio" name={`${id}-identity`} checked={!anonymous} onChange={() => chooseAnonymous(false)} />使用暱稱</label>
     </fieldset>
     {!anonymous && <div className="donor-name-field">
-      <label htmlFor={`${id}-name`}>顯示名稱</label>
-      <input id={`${id}-name`} type="text" value={displayName} onChange={(event) => update({ ...draft, displayName: event.target.value })} maxLength={MAX_DISPLAY_NAME_CODEPOINTS * 2} autoComplete="off" spellCheck={false} disabled={disabled} placeholder="可用暱稱，不必填真實姓名" aria-invalid={nameInvalid} aria-describedby={`${id}-name-help`} />
-      <small id={`${id}-name-help`}>{nameInvalid ? "最多 40 個字元；請移除換行與不可見的控制字元。" : `${Array.from(normalizedName).length} / 40 個字元 · 以純文字顯示，不會帶入帳號姓名或 Email`}</small>
+      <label htmlFor={`${id}-name`}>暱稱</label>
+      <input id={`${id}-name`} type="text" value={displayName} onChange={(event) => update({ ...draft, displayName: event.target.value })} maxLength={MAX_DISPLAY_NAME_CODEPOINTS * 2} autoComplete="off" spellCheck={false} disabled={disabled} placeholder="不必填本名" aria-invalid={nameInvalid} aria-describedby={`${id}-name-help`} />
+      <small id={`${id}-name-help`}>{nameInvalid ? "暱稱最多 40 字，請移除換行或特殊控制字元。" : `${Array.from(normalizedName).length} / 40 字，不會自動填入姓名或 Email`}</small>
     </div>}
     <fieldset className="donor-consents" disabled={disabled}>
-      <legend>個別選擇公開項目</legend>
-      <label><input type="checkbox" checked={visibleName} onChange={(event) => update({ ...draft, publishDisplayName: event.target.checked })} disabled={anonymous || (!publishDisplayName && (nameInvalid || !normalizedName))} /><span>我同意在公開贊助者名單顯示上方名稱</span></label>
-      <label><input type="checkbox" checked={publishAmount} onChange={(event) => update({ ...draft, publishAmount: event.target.checked })} /><span>我另外同意公開這筆贊助金額</span></label>
+      <legend>想公開哪些資料？</legend>
+      <label><input type="checkbox" checked={visibleName} onChange={(event) => update({ ...draft, publishDisplayName: event.target.checked })} disabled={anonymous || (!publishDisplayName && (nameInvalid || !normalizedName))} /><span>我同意公開暱稱</span></label>
+      <label><input type="checkbox" checked={publishAmount} onChange={(event) => update({ ...draft, publishAmount: event.target.checked })} /><span>我同意公開贊助金額</span></label>
     </fieldset>
     <SponsorshipDonorDraft preferences={preferences} amount={amount} invalid={invalid} submitted={submitted} />
-    <p className="donor-preferences-note">{testOnly ? "非正式付款不會列入公開贊助名單或收入。" : "公開名單僅列入已核實、且經本人同意公開的正式贊助。"}</p>
-    <p className="donor-preview-only">{submitted ? "這些選擇已隨本次請求送出，是否已儲存以伺服器回覆為準。重試只會重送同一筆請求，請勿另建付款。" : saveWithCheckout ? "目前尚未儲存。建立訂單時會一併儲存這些選擇；可在自己的訂單中分別撤回名稱或金額公開同意。非正式付款的選擇不會用於公開名單。" : null}</p>
+    {testOnly && <p className="donor-preferences-note">非正式付款不會列入公開贊助名單或收入。</p>}
+    {(submitted || saveWithCheckout) && <p className="donor-preview-only">{submitted ? "這些選擇已隨本次請求送出，是否已儲存以伺服器回覆為準。重試只會重送同一筆請求，請勿另建付款。" : "目前尚未儲存。建立訂單時會一併儲存這些選擇；可在自己的訂單中分別撤回名稱或金額公開同意。非正式付款的選擇不會用於公開名單。"}</p>}
   </section>;
 }
