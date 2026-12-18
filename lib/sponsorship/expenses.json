@@ -1,6 +1,6 @@
 {
-  "asOf": "2026-10-17",
-  "paidTotal": 251.37,
+  "asOf": "2026-12-16",
+  "paidTotal": 323.82,
   "invoiceOnlyTotal": 0,
   "currency": "USD",
   "records": [
@@ -97,6 +97,37 @@
       "amount": 20,
       "status": "paid",
       "detail": "Pro $20；Observability Plus $0；收據未另列稅",
+      "currency": "USD"
+    },
+    {
+      "vendor": "Vercel",
+      "date": "2026-10-22",
+      "amount": -0.05,
+      "status": "refunded",
+      "detail": "Vercel 帳單退款，於退款月份扣除。",
+      "currency": "USD"
+    },
+    {
+      "vendor": "Supabase",
+      "date": "2026-11-07",
+      "amount": 26.25,
+      "status": "paid",
+      "currency": "USD"
+    },
+    {
+      "vendor": "Vercel",
+      "date": "2026-11-16",
+      "period": "2026-11-16 – 2026-12-15",
+      "usagePeriod": "2026-10-16 – 2026-11-15",
+      "amount": 20,
+      "status": "paid",
+      "currency": "USD"
+    },
+    {
+      "vendor": "Supabase",
+      "date": "2026-12-07",
+      "amount": 26.25,
+      "status": "paid",
       "currency": "USD"
     }
   ],
