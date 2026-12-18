@@ -50,7 +50,7 @@ export function SponsorshipPage({paymentEnabled=false}:{paymentEnabled?:boolean}
           <details><summary>6 月 Supabase 的付款依據是什麼？</summary><p>2026 年 6 月 Supabase US$ 25.00 已由站長確認付款，納入合計。6 月 7 日為發票日期，沒有另填未取得的付款日期。本站不公開憑證檔案。</p></details>
         </section>
       </div></details>
-      <footer>一階醫師國考刷題測驗 · 贊助與支出<br /><span>付款尚未開放</span></footer>
+      <footer>一階醫師國考刷題測驗 · 贊助與支出{!paymentEnabled&&<><br /><span>付款尚未開放</span></>}</footer>
     </main>
   );
 }
