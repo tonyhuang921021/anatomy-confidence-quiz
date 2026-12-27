@@ -12,5 +12,5 @@ export const metadata: Metadata = {
 };
 
 export default function Page() {
-  return <SponsorshipPage paymentEnabled={sponsorshipRelease()==="public"} />;
+  return <SponsorshipPage paymentEnabled={sponsorshipRelease()==="public"} totalsPreview={process.env.VERCEL_ENV==="preview"} />;
 }
