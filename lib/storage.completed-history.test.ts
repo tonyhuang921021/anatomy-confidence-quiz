@@ -21,6 +21,7 @@ import {
   mergeCompletedQuestionHistoryEntries,
   mergeQuestionExplanationOverrides,
   queuePendingCompletedSessionUploadForUser,
+  reconcileServerQuizSession,
   saveCloudCompletedSessionsForUser,
   saveCompletedQuestionHistoryEntriesForUser,
   saveCompletedSession,
@@ -994,6 +995,80 @@ test("完整雲端記憶快取仍受同帳號的有效回合版本限制", () =>
   localStorage.setItem(key + ":accepted", JSON.stringify(accepted));
   assert.equal(loadCloudCompletedSessionsForUser(owner).length, 1);
   assert.equal(loadCloudCompletedSessionsForUser(owner)[0].attempts.length, 1);
+});
+
+test("舊版重複終態佔滿本機空間時，保留所有有效終態並完成100題新回合", () => {
+  const owner = "fixture-storage-full-exam";
+  const questions = Array.from({ length: 100 }, (_, index) => `fixture-exam-q${index + 1}`);
+  const makeExam = (round: string) => {
+    const session = makeSession(`user-${owner}:${round}`, questions);
+    return {
+      ...session,
+      settings: { ...session.settings!, mode: "simulation" as const },
+      answerEdits: {
+        schema: 1 as const,
+        baseline: session.attempts,
+        entries: Object.fromEntries(session.attempts.map(attempt => [
+          attempt.questionId, { counter: 1, actor: "fixture", value: attempt }
+        ]))
+      }
+    };
+  };
+  const old = Array.from({ length: 12 }, (_, index) => acceptCanonicalCompletion(makeExam(`old-${index}`)));
+  const oldEntries = old.flatMap(session => {
+    const key = `quiz-reconciliation-fence:${owner}:${session.id}`;
+    const raw = JSON.stringify(session);
+    return [[key, raw], [key + ":accepted", raw]];
+  });
+  const current = makeExam("new-100");
+  const draft = { ...current, completedAt: undefined };
+  const currentKey = `anatomy-confidence-current-session:${owner}`;
+  const pendingRaw = JSON.stringify([makeSession("older-pending", ["pending-q"])]);
+  const pendingKey = `anatomy-confidence-pending-completed-session-uploads:${owner}`;
+  const otherKey = `quiz-reconciliation-fence:other:user-other:unrelated:accepted`;
+  const fixedEntries = [
+    ["anatomy-confidence-active-user-id", owner],
+    [currentKey, JSON.stringify(draft)],
+    [pendingKey, pendingRaw],
+    [otherKey, "unrecognized-data-must-stay"]
+  ];
+  const initialEntries = [...oldEntries, ...fixedEntries];
+  const maxLocalBytes = initialEntries.reduce((sum,[key,value]) => sum + key.length + value.length, 0) + 200;
+  const { localStorage } = installBrowserStorage({ maxLocalBytes, failSessionWrites: true });
+  for (const [key,value] of initialEntries) localStorage.setItem(key,value);
+  const accepted = acceptCanonicalCompletion(current);
+  assert.equal(queuePendingCompletedSessionUploadForUser(owner,current), true);
+  assert.equal(loadPendingCompletedSessionUploadsForUser(owner).find(s=>s.id===current.id)?.attempts.length,100);
+  assert.equal(localStorage.getItem(currentKey), JSON.stringify(draft));
+  for (const oldSession of old) {
+    const key = `quiz-reconciliation-fence:${owner}:${oldSession.id}`;
+    assert.equal(localStorage.getItem(key), null);
+    assert.equal(localStorage.getItem(key+":accepted"),JSON.stringify(oldSession));
+  }
+  assert.equal(localStorage.getItem(otherKey), "unrecognized-data-must-stay");
+  const result = reconcileServerQuizSession(owner,accepted,current);
+  assert.equal(result?.attempts.length,100);
+  const fence = `quiz-reconciliation-fence:${owner}:${current.id}`;
+  assert.equal(localStorage.getItem(fence),null);
+  assert.ok(localStorage.getItem(fence+":accepted"));
+  assert.ok(loadCompletedSessionsForUser(owner).some(s=>s.id===current.id && s.attempts.length===100));
+  assert.ok(loadPendingCompletedSessionUploadsForUser(owner).some(s=>s.id==="older-pending"));
+  assert.equal(loadPendingCompletedSessionUploadsForUser(owner).some(s=>s.id===current.id),false);
+  // A delayed active response must not revive the just-accepted terminal.
+  assert.equal(reconcileServerQuizSession(owner,draft,current)?.completedAt,current.completedAt);
+});
+
+test("本機與暫存空間都無法容納新回合且無可重抓副本時，拒絕覆寫原待補傳資料", () => {
+  const owner="fixture-no-reclaimable-storage";
+  const key=`anatomy-confidence-pending-completed-session-uploads:${owner}`;
+  const older=makeSession("older-pending-round",["old-q"]);
+  const raw=JSON.stringify([older]);
+  const { localStorage }=installBrowserStorage({maxLocalBytes:key.length+raw.length+50,failSessionWrites:true});
+  localStorage.setItem(key,raw);
+  const current=makeSession("new-round",Array.from({length:100},(_,index)=>`new-q-${index}`));
+  assert.equal(queuePendingCompletedSessionUploadForUser(owner,current),false);
+  assert.equal(localStorage.getItem(key),raw);
+  assert.equal(loadPendingCompletedSessionUploadsForUser(owner).length,1);
 });
 
 test("明確跨頁清除只移除指定帳號的完整雲端記憶快取", async () => {

@@ -464,8 +464,52 @@ function getRecentCompletedSessionHandoffScopedKeyForUser(userId: string) {
   return getScopedKeyForUser(RECENT_COMPLETED_SESSION_HANDOFF_KEY, userId);
 }
 
+/** Older versions wrote the same accepted terminal as two full JSON objects.
+ * Retain the authoritative :accepted fence (also read first by older tabs).
+ * Reclaim only exact duplicate bytes for this owner and a validated terminal;
+ * never discard a distinct proposal, active fence, recovery archive or pending exam.
+ */
+function reclaimDuplicateAcceptedFences(userId: string) {
+  if (!isBrowser() || userId === GUEST_USER_ID) return;
+  const prefix = getScopedKeyForUser("quiz-reconciliation-fence", userId) + ":";
+  let keys: string[] = [];
+  try {
+    keys = Array.from({ length: window.localStorage.length }, (_, index) =>
+      window.localStorage.key(index) ?? ""
+    );
+  } catch {
+    return;
+  }
+  for (const acceptedKey of keys) {
+    if (!acceptedKey.startsWith(prefix) || !acceptedKey.endsWith(":accepted")) continue;
+    const duplicateKey = acceptedKey.slice(0, -":accepted".length);
+    const raw = safeLocalStorageGetItem(acceptedKey);
+    if (!raw || safeLocalStorageGetItem(duplicateKey) !== raw) continue;
+    try {
+      const terminal = normalizeSessionChecked(JSON.parse(raw));
+      if (
+        !isAcceptedCompletion(terminal) ||
+        !terminal.id.startsWith(`user-${userId}:`) ||
+        reconciliationFenceKey(userId, terminal.id) !== duplicateKey
+      ) continue;
+      // A concurrent old tab may have changed either key while we decoded.
+      if (safeLocalStorageGetItem(acceptedKey) === raw && safeLocalStorageGetItem(duplicateKey) === raw) {
+        safeLocalStorageRemoveItem(duplicateKey);
+      }
+    } catch {
+      // Corrupt or unrecognized copies are not eligible for reclamation.
+    }
+  }
+}
+
+function writeCriticalLocalStorage(userId: string, key: string, payload: string) {
+  if (safeLocalStorageSetItem(key, payload)) return true;
+  reclaimDuplicateAcceptedFences(userId);
+  return Boolean(safeLocalStorageSetItem(key, payload));
+}
+
 function persistCriticalCompletedSessionPayload(userId: string, key: string, payload: string) {
-  if (safeLocalStorageSetItem(key, payload)) {
+  if (writeCriticalLocalStorage(userId, key, payload)) {
     safeSessionStorageRemoveItem(key);
     return true;
   }
@@ -475,7 +519,7 @@ function persistCriticalCompletedSessionPayload(userId: string, key: string, pay
   const cloudCacheKey = getCloudCompletedSessionsScopedKeyForUser(userId);
   if (cloudCacheKey !== key && safeLocalStorageGetItem(cloudCacheKey)) {
     safeLocalStorageRemoveItem(cloudCacheKey);
-    if (safeLocalStorageSetItem(key, payload)) {
+    if (writeCriticalLocalStorage(userId, key, payload)) {
       safeSessionStorageRemoveItem(key);
       return true;
     }
@@ -2615,12 +2659,13 @@ export function reconcileServerQuizSession(userId:string, canonical:QuizSession,
   // A delayed active response cannot revoke an already accepted terminal.
   if(isAcceptedCompletion(previous)&&!isAcceptedCompletion(canonical))canonical=previous;
  }
- if(isAcceptedCompletion(canonical)){
-  // Active responses never write this terminal key, even if they read before this write.
-  if(!safeLocalStorageSetItem(fenceKey+':accepted',JSON.stringify(canonical)))throw Error('COMPLETION_FENCE_STORAGE_FULL');
- }
- if(!safeLocalStorageSetItem(fenceKey,JSON.stringify(canonical)))throw Error('COMPLETION_FENCE_STORAGE_FULL');
- if(safeLocalStorageGetItem(fenceKey)!==JSON.stringify(canonical))throw Error('COMPLETION_FENCE_WRITE_UNCONFIRMED');
+ // Active responses never write the terminal key, even if they read before
+ // acceptance. All existing readers prefer that key; avoid duplicating the
+ // full terminal in the active fence as well.
+ const targetFenceKey=isAcceptedCompletion(canonical)?fenceKey+':accepted':fenceKey;
+ const fenceValue=JSON.stringify(canonical);
+ if(!writeCriticalLocalStorage(userId,targetFenceKey,fenceValue))throw Error('COMPLETION_FENCE_STORAGE_FULL');
+ if(safeLocalStorageGetItem(targetFenceKey)!==fenceValue)throw Error('COMPLETION_FENCE_WRITE_UNCONFIRMED');
  for(const key of keys){
   const remaining=[...parseCompletedSessionsRaw(safeLocalStorageGetItem(key)),...parseCompletedSessionsRaw(safeSessionStorageGetItem(key))].filter(s=>!matches(s));
   const next=normalizeCompletedSessionList([...remaining,...(canonical.completedAt&&key!==getPendingCompletedSessionUploadsScopedKeyForUser(userId)?[canonical]:[])]);
