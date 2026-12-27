@@ -7,20 +7,21 @@ import { monthlyLedger } from "@/lib/sponsorship/monthly-ledger.mjs";
 import expenses from "@/lib/sponsorship/expenses.json";
 import { SponsorshipInformation } from "@/components/SponsorshipInformation";
 import { SponsorshipPublicDonors } from "@/components/SponsorshipPublicDonors";
+import { SponsorshipTotals } from "@/components/SponsorshipTotals";
 import { SponsorshipDonorListPreview } from "@/components/SponsorshipDonorListPreview";
 
 const money = (amount: number) => `US$ ${amount.toFixed(2)}`;
 const twd = (amount: number) => `NT$ ${(amount * expenses.conversion.rate).toLocaleString("zh-TW", {minimumFractionDigits: 2, maximumFractionDigits: 2})}`;
 const records = [...expenses.records].sort((a, b) => b.date.localeCompare(a.date));
 
-export function SponsorshipPage({paymentEnabled=false}:{paymentEnabled?:boolean}) {
+export function SponsorshipPage({paymentEnabled=false, totalsPreview=false}:{paymentEnabled?:boolean;totalsPreview?:boolean}) {
   const [provider, setProvider] = useState("all");
   const months = monthlyLedger(records.filter(r => provider === "all" || r.vendor === provider));
 
   return (
     <main id="main-content" className="shell sponsorship-page">
       <div className="breadcrumb"><Link href="/">首頁</Link> / 贊助與支出 {!paymentEnabled&&<span className="preview-label">付款尚未開放</span>}</div>
-      <section className="donor-first" aria-label="贊助者名單">{paymentEnabled?<SponsorshipPublicDonors/>:<SponsorshipDonorListPreview/>}</section>
+      <section className="donor-first" aria-label="贊助者名單">{paymentEnabled?<SponsorshipPublicDonors/>:<>{totalsPreview&&<SponsorshipTotals totals={{grossCents:123400,netCents:118000,netComplete:true,currency:'TWD'}} preview/>}<SponsorshipDonorListPreview/></>}</section>
       <SponsorshipInformation />
       <section className="support-entry" aria-label="贊助說明與入口">
         <Link className="support-entry-button" href="/sponsorship/support">前往填寫贊助 <span aria-hidden="true">→</span></Link>
