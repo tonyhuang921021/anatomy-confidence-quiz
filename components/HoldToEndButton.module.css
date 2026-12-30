@@ -1,0 +1,111 @@
+.button {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 0.625rem;
+  min-height: 3.25rem;
+  min-width: 8rem;
+  height: 100%;
+  padding: 0.5rem 0.875rem;
+  border: 1px solid var(--line-soft);
+  border-radius: 1rem;
+  color: var(--ink-main);
+  background: var(--surface-muted);
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  touch-action: none;
+  cursor: pointer;
+  transition: background-color 160ms ease, border-color 160ms ease;
+}
+
+.button:focus-visible {
+  outline: 2px solid var(--brand-main);
+  outline-offset: 3px;
+}
+
+.button:disabled {
+  cursor: not-allowed;
+  opacity: .55;
+}
+
+.ring {
+  width: 2rem;
+  height: 2rem;
+  flex: 0 0 2rem;
+  overflow: visible;
+}
+
+.track, .progress {
+  fill: none;
+  stroke-width: 2.5;
+}
+
+.track {
+  stroke: color-mix(in srgb, var(--ink-soft) 26%, transparent);
+}
+
+.progress {
+  stroke: var(--danger-main);
+  stroke-linecap: round;
+  stroke-dasharray: 100;
+  stroke-dashoffset: 100;
+}
+
+.stop {
+  fill: var(--ink-soft);
+}
+
+.text {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.125rem;
+  white-space: nowrap;
+  line-height: 1.15;
+}
+
+.label {
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.hint {
+  color: var(--ink-soft);
+  font-size: .6875rem;
+  font-weight: 500;
+}
+
+.button[data-holding="true"] {
+  border-color: color-mix(in srgb, var(--danger-main) 45%, var(--line-soft));
+  background: color-mix(in srgb, var(--danger-main) 7%, var(--surface-muted));
+}
+
+.button[data-holding="true"] .progress {
+  animation: fill-ring 1500ms linear forwards;
+}
+
+.button[data-holding="true"] .stop,
+.button[data-holding="true"] .hint {
+  fill: var(--danger-main);
+  color: var(--danger-main);
+}
+
+@media (hover: hover) and (pointer: fine) {
+  .button:not(:disabled):not([data-holding="true"]):hover {
+    border-color: var(--ink-soft);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .button {
+    transition: none;
+  }
+  .button[data-holding="true"] .progress {
+    animation-timing-function: steps(3, end);
+  }
+}
+
+@keyframes fill-ring {
+  to { stroke-dashoffset: 0; }
+}

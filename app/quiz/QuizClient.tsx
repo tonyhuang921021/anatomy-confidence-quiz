@@ -20,6 +20,7 @@ import {clearRendererAttempt,replaceRendererAttempt} from "@/lib/examRendererPro
 import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { ConfidenceSelector } from "@/components/ConfidenceSelector";
+import { HoldToEndButton } from "@/components/HoldToEndButton";
 import { ErrorTypeSelector } from "@/components/ErrorTypeSelector";
 import { QuestionCard } from "@/components/QuestionCard";
 import { hasReviewedExplanation } from "@/lib/reviewedExplanations";
@@ -2969,14 +2970,11 @@ function OwnerQuizPage() {
                   {currentIndex === targetCount - 1 ? "查看結果" : "下一題"}
                 </button>
                 {canEndAfterSubmittedQuestion ? (
-                  <button
-                    type="button"
-                    onClick={handleEndAfterReview}
+                  <HoldToEndButton
+                    key={currentQuestion.id}
                     disabled={isSubmittingAnswer}
-                    className="min-h-12 w-full rounded-2xl bg-slate-100 px-4 py-4 text-sm font-semibold text-slate-800 transition hover:bg-slate-200"
-                  >
-                    結束測驗
-                  </button>
+                    onComplete={handleEndAfterReview}
+                  />
                 ) : null}
               </div>
             </div>
