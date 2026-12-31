@@ -853,7 +853,16 @@ function buildSyntheticAttemptsFromQuestionHistory(entries: CompletedQuestionHis
   return syntheticAttempts;
 }
 
-export function loadCompletedHistorySessionsForUser(userId = getActiveStorageUser()) {
+/**
+ * Aggregate history intentionally synthesizes undated attempts for older
+ * statistics. Spaced retrieval must use real timestamps instead. Keep the
+ * same owner, recovery and completion guards and use one latest observation
+ * for questions whose original dated attempts are no longer present.
+ */
+export function loadCompletedHistorySessionsForUser(
+  userId = getActiveStorageUser(),
+  options: { adaptiveTimeline?: boolean } = {}
+) {
   const sourceUserIds = getCompletedHistorySourceUserIds(userId);
   const historyEntries = mergeCompletedQuestionHistoryEntries(
     [],
@@ -875,18 +884,45 @@ export function loadCompletedHistorySessionsForUser(userId = getActiveStorageUse
         )
       : loadCompletedSessionsForUser(sourceUserId)
   );
-  const sessionDerivedEntries = buildCompletedQuestionHistoryEntriesFromSessions([
+  const sourceSessions = [
     ...localSessions,
     ...sourceUserIds.flatMap((sourceUserId) => loadCloudCompletedSessionsForUser(sourceUserId)),
     ...sourceUserIds.flatMap((sourceUserId) =>
       loadPendingCompletedSessionUploadsForUser(sourceUserId)
     )
-  ]);
+  ];
+  const sessionDerivedEntries = buildCompletedQuestionHistoryEntriesFromSessions(sourceSessions);
   const mergedEntries = mergeCompletedQuestionHistoryEntries(historyEntries, sessionDerivedEntries);
 
   if (mergedEntries.length > 0) {
     if (JSON.stringify(mergedEntries) !== JSON.stringify(historyEntries)) {
       saveCompletedQuestionHistoryEntriesForUser(userId, mergedEntries);
+    }
+    if (options.adaptiveTimeline) {
+      const datedSessions = sourceSessions.filter(isPublishedCompletion);
+      const latestActual = new Map<string, string>();
+      for (const session of datedSessions) {
+        for (const attempt of session.attempts ?? []) {
+          if (!attempt.answeredAt || !Number.isFinite(Date.parse(attempt.answeredAt))) continue;
+          if ((latestActual.get(attempt.questionId) ?? "") < attempt.answeredAt) {
+            latestActual.set(attempt.questionId, attempt.answeredAt);
+          }
+        }
+      }
+      const summaryOnly = mergedEntries
+        .filter((entry) => (latestActual.get(entry.questionId) ?? "") < entry.lastAttemptedAt)
+        .map((entry): QuizSession["attempts"][number] => ({
+          questionId: entry.questionId,
+          selectedAnswer: entry.latestSelectedAnswer,
+          correctAnswer: entry.latestCorrectAnswer,
+          isCorrect: entry.lastAttemptCorrect,
+          confidence: entry.latestConfidence,
+          errorType: entry.latestErrorType,
+          answeredAt: entry.lastAttemptedAt
+        }));
+      // A fallback latest observation can schedule a review, but cannot prove a
+      // confident spaced-success streak; its original session context is unknown.
+      return [...datedSessions, ...(summaryOnly.length ? [{ attempts: summaryOnly, aggregateOnly: true as const }] : [])];
     }
     return [{ attempts: buildSyntheticAttemptsFromQuestionHistory(mergedEntries) }];
   }

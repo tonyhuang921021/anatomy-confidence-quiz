@@ -455,3 +455,12 @@ test("相同正式考點標籤即使舊章節名稱不同，也可利用弱點�
   const order = adaptive([...weak, ...strong, ...fresh], [...weak.map(q => eventAt(q.id, 0.1, false)), ...strong.map(q => eventAt(q.id, 0.1))], 2);
   assert.deepEqual(order, ["new-pelvis", "new-head"]);
 });
+
+test("僅有摘要的最後一次答對無法推進既有間隔熟練 streak", () => {
+  const questions = ["q-aggregate", ...Array.from({ length: 4 }, (_, i) => "fresh-" + i)].map(id => makeQuestion(id, 2026));
+  const order = createQuestionOrder(questions, [
+    { attempts: [eventAt("q-aggregate", 75)] },
+    { attempts: [eventAt("q-aggregate", 30)], aggregateOnly: true }
+  ], { ...recentSettings, questionCount: 4 }, { now: TEST_NOW, random: () => 0.5 });
+  assert.ok(order.includes("q-aggregate"), "summary alone cannot establish a three-day cooldown");
+});

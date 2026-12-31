@@ -1159,7 +1159,9 @@ function OwnerQuizPage() {
           (!shouldForceNewSession &&
             canReuseExisting &&
             !shouldInvalidateExistingSimulationSession);
-        const completedHistorySessions = loadCompletedHistorySessionsForUser(authSession?.user?.id);
+        const completedHistorySessions = loadCompletedHistorySessionsForUser(authSession?.user?.id, {
+          adaptiveTimeline: savedSettings.mode === "random" && savedSettings.questionOrderMode === "recent"
+        });
         const questionOrderHistory =
           existing && existing.attempts.length > 0 && !existing.completedAt
             ? [...completedHistorySessions, existing]
@@ -1873,7 +1875,9 @@ function OwnerQuizPage() {
     );
     if (nextBatchSize <= 0) return null;
 
-    const completedHistorySessions = loadCompletedHistorySessionsForUser(authSession?.user?.id);
+    const completedHistorySessions = loadCompletedHistorySessionsForUser(authSession?.user?.id, {
+      adaptiveTimeline: settings.mode === "random" && settings.questionOrderMode === "recent"
+    });
     const batchQuestionIds = createQuestionOrder(
       remainingPool,
       [...completedHistorySessions, baseSession],

@@ -1032,6 +1032,7 @@ function getPrioritizedFreshPool(
 type AdaptivePracticeHistorySession = {
   attempts: Attempt[];
   settings?: QuizSettings;
+  aggregateOnly?: boolean;
 };
 
 type AdaptivePracticeOptions = {
@@ -1071,7 +1072,7 @@ function buildAdaptiveHistory(
       const risk = !attempt.isCorrect ? 3
         : typeof confidence === "number" && confidence <= 2 ? 2
         : typeof confidence === "number" && confidence === 3 ? 1.5
-        : confidence === 4 || confidence === 5 ? 0
+        : !session.aggregateOnly && (confidence === 4 || confidence === 5) ? 0
         : 1;
       const bucket = attemptsByQuestion.get(attempt.questionId) ?? new Map();
       // Duplicate cached copies are one retrieval; conflicting copies are conservative.

@@ -1175,3 +1175,31 @@ test("IndexedDB keeps completed outboxes durable despite exhausted Web Storage a
     else Reflect.deleteProperty(globalThis,"indexedDB");
   }
 });
+
+test("自適應抽題讀取實際作答日期，不把歷史總數合成不存在的複習日期", () => {
+  installBrowserStorage();
+  const owner = "user-adaptive-dated-history";
+  setActiveStorageUser(owner);
+  const first = { ...makeSession("adaptive-first", ["q-adaptive"]), attempts: [makeAttempt("q-adaptive", 1)] };
+  const second = { ...makeSession("adaptive-second", ["q-adaptive"]), attempts: [makeAttempt("q-adaptive", 3)] };
+  saveCompletedSessionsForUser(owner, [first, second]);
+  const regular = loadCompletedHistorySessionsForUser(owner).flatMap(s => s.attempts).filter(a => a.questionId === "q-adaptive");
+  assert.ok(regular.some(a => a.answeredAt === new Date(0).toISOString()));
+  const dated = loadCompletedHistorySessionsForUser(owner, { adaptiveTimeline: true });
+  const actual = dated.flatMap(s => s.attempts).filter(a => a.questionId === "q-adaptive");
+  assert.deepEqual([...new Set(actual.map(a => a.answeredAt))].sort(), [first.attempts[0].answeredAt, second.attempts[0].answeredAt]);
+  assert.ok(actual.every(a => a.answeredAt !== new Date(0).toISOString()));
+});
+
+test("自適應抽題：僅剩壓縮歷史時保留最近一次，不捏造熟練 streak", () => {
+  installBrowserStorage();
+  const owner = "user-adaptive-summary-only";
+  setActiveStorageUser(owner);
+  const attempts = [makeAttempt("q-aggregate-only", 1), makeAttempt("q-aggregate-only", 3), makeAttempt("q-aggregate-only", 8)];
+  saveCompletedQuestionHistoryEntriesForUser(owner, buildCompletedQuestionHistoryEntriesFromSessions([{ attempts }]));
+  const dated = loadCompletedHistorySessionsForUser(owner, { adaptiveTimeline: true });
+  const observations = dated.flatMap(s => s.attempts).filter(a => a.questionId === "q-aggregate-only");
+  assert.equal(observations.length, 1);
+  assert.equal(observations[0].answeredAt, attempts[2].answeredAt);
+  assert.ok(dated.some(s => "aggregateOnly" in s && s.aggregateOnly && s.attempts.some(a => a.questionId === "q-aggregate-only")));
+});
