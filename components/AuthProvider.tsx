@@ -18,6 +18,7 @@ import {
 } from "@/lib/cloudSync";
 import {
   freeLocalStorageSpaceForAuth,
+  hydrateCompletionJournalForUser,
   loadPendingCompletedSessionUploadsForUser,
   setActiveStorageUser
 } from "@/lib/storage";
@@ -359,6 +360,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       );
     };
 
+    if(user?.id)void hydrateCompletionJournalForUser(user.id);
     updatePendingCount();
     window.addEventListener("completed-sessions-change", updatePendingCount);
     window.addEventListener("storage", updatePendingCount);

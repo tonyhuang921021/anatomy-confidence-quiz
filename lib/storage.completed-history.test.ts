@@ -1136,3 +1136,42 @@ test("兩份同版本但答案衝突的有效回合不會被任選或刪除",()=
  assert.throws(()=>loadCurrentSessionReadResultForUser(owner),/ANSWER_EDIT_COLLISION/);
  assert.equal(localStorage.getItem(key),a);assert.equal(sessionStorage.getItem(key),b);
 });
+
+test("IndexedDB keeps completed outboxes durable despite exhausted Web Storage across 25 full exams", async () => {
+  const { IDBFactory } = await import("fake-indexeddb");
+  const { stageDurableCompletionForUser, reconcileServerQuizSessionDurably, hydrateCompletionJournalForUser } = await import("./storage");
+  const { readCompletionJournal } = await import("./completionJournal");
+  const old = Object.getOwnPropertyDescriptor(globalThis, "indexedDB");
+  Object.defineProperty(globalThis, "indexedDB", { configurable: true, value: new IDBFactory() });
+  try {
+    const owner="fixture-journal-owner";
+    const other="fixture-journal-other";
+    const {localStorage}=installBrowserStorage({maxLocalBytes: 200, failSessionWrites:true});
+    setActiveStorageUser(owner);
+    localStorage.setItem("legacy-owner-bytes","x".repeat(100));
+    for(let i=0;i<25;i++){
+      const base=makeSession(`user-${owner}:round-${i}`,Array.from({length:100},(_,j)=>`q-${j}`));
+      const source={...base,answerEdits:{schema:1 as const,baseline:base.attempts,entries:Object.fromEntries(base.attempts.map(a=>[a.questionId,{counter:0,actor:"fixture",value:a}]))}};
+      assert.equal(await stageDurableCompletionForUser(owner,source),true);
+      const pending=(await readCompletionJournal(owner)).find(row=>row.id===source.id);
+      assert.equal(pending?.pending?.attempts.length,100);
+      assert.equal(loadCompletedSessionsForUser(owner).some(row=>row.id===source.id),false);
+      const terminal=acceptCanonicalCompletion(source);
+      assert.equal((await reconcileServerQuizSessionDurably(owner,terminal,source))?.attempts.length,100);
+      await hydrateCompletionJournalForUser(owner);
+      assert.equal((await readCompletionJournal(owner)).find(row=>row.id===source.id)?.pending,undefined);
+    }
+    const rows=await readCompletionJournal(owner);
+    assert.equal(rows.length,25);
+    assert.equal(rows.reduce((n,row)=>n+(row.canonical?.attempts.length??0),0),2500);
+    assert.equal(loadPendingCompletedSessionUploadsForUser(owner).length,0);
+    const terminal=rows[0].canonical!;
+    const delayed={...terminal,completedAt:undefined,completionReceipt:undefined};
+    assert.equal((await reconcileServerQuizSessionDurably(owner,delayed,terminal))?.completedAt,terminal.completedAt);
+    assert.deepEqual(await readCompletionJournal(other),[]);
+    assert.equal(localStorage.getItem("legacy-owner-bytes"),"x".repeat(100));
+  } finally {
+    if(old)Object.defineProperty(globalThis,"indexedDB",old);
+    else Reflect.deleteProperty(globalThis,"indexedDB");
+  }
+});

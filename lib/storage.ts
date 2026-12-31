@@ -1,3 +1,4 @@
+import { archiveLegacyCompletionBytes, readCompletionJournal, writeCompletionJournal } from "./completionJournal";
 import {normalizedExamFlags,mergeExamFlags} from "./examQuestionFlags";
 import {acceptCanonicalCompletion,isAcceptedCompletion,mergeCanonicalAnswerEdits,materializeAnswerEdits,syncAnswerEditGrades} from "./quizAnswerEdits";
 import { materializeExamSession, mergeExamSessionCopies } from "./examSessionSync";
@@ -43,6 +44,8 @@ const GUEST_USER_ID = "guest";
 // Failed browser persistence must not roll a confirmed explanation back to old disk bytes.
 // Null values are explicit server restores to no override, not missing cache entries.
 const questionExplanationMemoryOverlay = new Map<string, Record<string, QuestionExplanationOverride|null>>();
+const migratingCompletionArchives = new Set<string>();
+const completionJournalMemory = new Map<string, Map<string, Awaited<ReturnType<typeof readCompletionJournal>>[number]>>();
 const completedSessionsMemoryCache = new Map<string, QuizSession[]>();
 // Full cloud reads may exceed browser storage. Bounded cross-tab freshness hints
 // must not evict this owner-scoped source when they invalidate derived caches.
@@ -322,6 +325,7 @@ function handleExternalCompletedStorageChange(change: CompletedStorageSyncChange
   }
   applyExternalCompletedStoragePayload(change);
   dispatchCompletedStorageChange(change);
+  if (change.pending && change.userId) void hydrateCompletionJournalForUser(change.userId);
 }
 
 function getCompletedStorageSyncChannel() {
@@ -1389,14 +1393,17 @@ function applyReconciliationFence(session:QuizSession, owner=getActiveStorageUse
  if(session.id.startsWith('user-')&&!session.id.startsWith(prefix))return session;
  const id=session.id.startsWith(prefix)?session.id:prefix+session.id;
  const key=reconciliationFenceKey(owner,id);
+ const journal=completionJournalMemory.get(owner)?.get(id)?.canonical;
+ if(journal&&isAcceptedCompletion(journal))return journal;
  const raw=safeLocalStorageGetItem(key+':accepted')??safeLocalStorageGetItem(key);
- if(!raw)return session;
+ if(!raw)return journal&&!journal.completedAt&&!isAcceptedCompletion(session)?{...session,completedAt:undefined,completionReceipt:undefined}:session;
  try {
   const fence=normalizeSession(JSON.parse(raw) as QuizSession);
   if(fence.id!==id)throw Error('scope');
   const incoming={...session,id};
   if(isAcceptedCompletion(fence))return fence;
   if(isAcceptedCompletion(incoming))return incoming;
+  if(journal&&!journal.completedAt)return {...session,completedAt:undefined,completionReceipt:undefined};
   return mergeQuizSessionCopies(fence,incoming);
  }catch{ // Corrupt decisions fail closed for publication, without deleting raw copies.
   return {...session,completedAt:undefined,completionReceipt:undefined};
@@ -1731,7 +1738,19 @@ export function loadCurrentSessionReadResultForUser(userId: string): { session: 
     }
   }
 
-  const selected = dedupeSessionsByCanonicalId(candidates)
+  const journal = completionJournalMemory.get(userId);
+  const visible = candidates.filter(session => {
+    const id = session.id.startsWith("user-")?session.id:`user-${userId}:${session.id}`;
+    return !journal?.get(id)?.canonical || !isAcceptedCompletion(journal.get(id)!.canonical!);
+  });
+  for(const row of journal?.values()??[]){
+    // Preserve unsent versions after a reload, without marking them as results.
+    const draft = row.pending ?? (row.canonical&&!row.canonical.completedAt?row.canonical:undefined);
+    if(draft&&!isCurrentSessionDiscarded(draft.id,userId)){
+      visible.push({...draft,completedAt:undefined,completionReceipt:undefined});
+    }
+  }
+  const selected = dedupeSessionsByCanonicalId(visible)
     .sort((left, right) =>
       getSessionLatestActivity(right).localeCompare(getSessionLatestActivity(left))
     )[0] ?? null;
@@ -1931,6 +1950,7 @@ export function loadCloudCompletedSessionsForUser(userId = getActiveStorageUser(
   const scopedKey = getCloudCompletedSessionsScopedKeyForUser(userId);
   return normalizeCompletedSessionList([
     ...(fullCloudCompletedSessionsMemory.get(userId) ?? []),
+    ...Array.from(completionJournalMemory.get(userId)?.values()??[]).flatMap(row=>row.canonical&&isAcceptedCompletion(row.canonical)?[row.canonical]:[]),
     ...parseCompletedSessionsRaw(safeLocalStorageGetItem(scopedKey)),
     ...parseCompletedSessionsRaw(safeSessionStorageGetItem(scopedKey))
   ],userId);
@@ -2059,7 +2079,14 @@ export function loadPendingCompletedSessionUploadsForUser(userId = getActiveStor
   const scopedKey = getPendingCompletedSessionUploadsScopedKeyForUser(userId);
   const localSessions = parseCompletedSessionsRaw(safeLocalStorageGetItem(scopedKey));
   const sessionSessions = parseCompletedSessionsRaw(safeSessionStorageGetItem(scopedKey));
-  return normalizeCompletedSessionList([...localSessions, ...sessionSessions],userId);
+  const journal = completionJournalMemory.get(userId);
+  const retained = [...localSessions, ...sessionSessions].filter(session => {
+    const id = session.id.startsWith("user-") ? session.id : `user-${userId}:${session.id}`;
+    return !journal?.get(id)?.canonical;
+  });
+  return normalizeCompletedSessionList([
+    ...retained, ...Array.from(journal?.values()??[]).flatMap(row=>row.pending?[row.pending]:[])
+  ],userId);
 }
 
 function savePendingCompletedSessionUploadsForUser(
@@ -2099,9 +2126,96 @@ function savePendingCompletedSessionUploadsForUser(
   return didStore;
 }
 
+
+function applyJournalRow(owner: string, row: Awaited<ReturnType<typeof readCompletionJournal>>[number]) {
+  const map = completionJournalMemory.get(owner) ?? new Map();
+  const previous = map.get(row.id);
+  if (!previous?.canonical || !isAcceptedCompletion(previous.canonical)) {
+    map.set(row.id, {
+      ...row,
+      pending: row.pending ? normalizeSession(row.pending) : undefined,
+      canonical: row.canonical ? normalizeSession(row.canonical) : undefined
+    });
+  }
+  completionJournalMemory.set(owner, map);
+  completedSessionsMemoryCache.delete(owner);
+  completedSessionIdMemoryCache.delete(owner);
+}
+
+async function migrateLegacyCompletionArchives(owner:string) {
+  if(migratingCompletionArchives.has(owner)||owner!==getActiveStorageUser())return;
+  migratingCompletionArchives.add(owner);
+  try {
+    const prefix=getScopedKeyForUser("quiz-completion-recovery",owner)+":user-"+owner+":";
+    for(const [scope,storage] of [["local",window.localStorage],["session",window.sessionStorage]] as const){
+      const keys=Array.from({length:storage.length},(_,index)=>storage.key(index)??"");
+      for(const key of keys){
+        if(!key.startsWith(prefix)||getActiveStorageUser()!==owner)continue;
+        const raw=storage.getItem(key);
+        if(raw!==null&&await archiveLegacyCompletionBytes(owner,scope+":"+key,raw)&&storage.getItem(key)===raw){
+          storage.removeItem(key);
+        }
+      }
+    }
+  } catch { /* Keep original bytes if any archival or storage operation fails. */ }
+  finally { migratingCompletionArchives.delete(owner); }
+}
+
+export async function hydrateCompletionJournalForUser(owner: string) {
+  if (!isBrowser() || owner === GUEST_USER_ID) return;
+  try {
+    for (const row of await readCompletionJournal(owner)) applyJournalRow(owner,row);
+    void migrateLegacyCompletionArchives(owner);
+    if(owner===getActiveStorageUser()){
+      window.dispatchEvent(new CustomEvent("completed-sessions-change",{detail:loadCompletedSessionsForUser(owner)}));
+    }
+  } catch { /* Older/private browsers keep the existing Web Storage fallback. */ }
+}
+
+export async function stageDurableCompletionForUser(owner:string, proposal:QuizSession) {
+  if (!isBrowser() || !proposal.id.startsWith(`user-${owner}:`) || !proposal.completedAt) return false;
+  try {
+    normalizeSessionChecked(proposal);
+    applyJournalRow(owner,await writeCompletionJournal(owner,proposal,undefined,mergeQuizSessionCopies));
+    broadcastCompletedStorageChange({userId:owner,sessions:true,pending:true});
+    return true;
+  } catch {
+    return queuePendingCompletedSessionUploadForUser(owner,proposal);
+  }
+}
+
+export async function reconcileServerQuizSessionDurably(owner:string, canonical:QuizSession, proposed:QuizSession) {
+  // Legacy non-versioned sessions retain the previous behavior.
+  if(!proposed.answerEdits) return reconcileServerQuizSession(owner,canonical,proposed);
+  let row: Awaited<ReturnType<typeof readCompletionJournal>>[number];
+  try {
+    row=await writeCompletionJournal(owner,proposed,canonical,mergeQuizSessionCopies);
+  } catch {
+    return reconcileServerQuizSession(owner,canonical,proposed);
+  }
+  applyJournalRow(owner,row);
+  const decision=normalizeSession(row.canonical??canonical);
+  // Older tabs prefer this terminal fence; the IDB decision is authoritative
+  // for new readers and remains durable even if the optional cache cannot fit.
+  if(isAcceptedCompletion(decision)){
+    writeCriticalLocalStorage(owner,reconciliationFenceKey(owner,decision.id)+":accepted",JSON.stringify(decision));
+    mergeCompletedQuestionHistoryFromSessionsForUser(owner,[decision]);
+  } else {
+    const recovered=mergeQuizSessionCopies(decision,{...proposed,completedAt:undefined,completionReceipt:undefined});
+    persistCriticalCompletedSessionPayload(owner,getScopedKeyForUser(CURRENT_SESSION_KEY,owner),JSON.stringify(compactSessionForStorage(recovered)));
+  }
+  if(owner===getActiveStorageUser())window.dispatchEvent(new CustomEvent("completed-sessions-change",{detail:loadCompletedSessionsForUser(owner)}));
+  broadcastCompletedStorageChange({userId:owner,sessions:true,history:true,pending:true});
+  return decision;
+}
+
 export function queuePendingCompletedSessionUploadForUser(userId: string, sessions: QuizSession | QuizSession[]) {
   if (!isBrowser()) return false;
-  const rows=Array.isArray(sessions)?sessions:[sessions];
+  const rows=(Array.isArray(sessions)?sessions:[sessions]).filter(s=>{
+    const id=s.id.startsWith("user-")?s.id:`user-${userId}:${s.id}`;
+    return !completionJournalMemory.get(userId)?.get(id)?.canonical;
+  });
+  if(!rows.length)return true;
   if(!preserveIncomingSessionRows(getPendingCompletedSessionUploadsScopedKeyForUser(userId),rows))return false;
   const incoming = normalizeSessions(rows).map(s=>applyReconciliationFence(s,userId));
   const nextSessions = normalizeCompletedSessionList([

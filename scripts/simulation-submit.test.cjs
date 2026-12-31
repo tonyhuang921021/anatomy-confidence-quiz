@@ -46,6 +46,7 @@ function harness({ owner = OWNER, paper = 'med1', outcome = 'success', answerRev
     setCompletionNotice: value => events.notices.push(value), getActiveStorageUser: () => owner ?? '',
     getSessionWithHydratedEliminatedOptions: value => value, getSessionWithSimulationTiming: value => value,
     queuePendingCompletedSessionUploadForUser: (_owner, value) => { events.pending.push(value); return true; },
+    stageDurableCompletionForUser: async (_owner,value) => { events.pending.push(value); return true; },
     finalizeCompletedSession: value => { events.finalized.push(value); return true; },
     router: { push: value => events.routes.push(value) }, pushQuestionStatsSnapshotToSupabase: async () => {},
     syncCompletedCustomPaper: () => {}, isSavedQuestionReviewSettings: () => false, clearSimulationExamTimerState: () => {},
@@ -56,7 +57,7 @@ function harness({ owner = OWNER, paper = 'med1', outcome = 'success', answerRev
     canonicalizeSessionsForUser: (id, sessions) => sessions.map(value => ({ ...value, id: value.id.startsWith(`user-${id}:`) ? value.id : `user-${id}:${value.id}` })),
     commitUploadedCompletedSessionsForUser: () => {}, getCloudSessionSyncAccessToken: async () => 'mock-token',
     refreshCloudSessionSyncAccessToken: async () => null, CLOUD_SERVER_SYNC_TIMEOUT_MS: 100,
-    normalizeSessions: values => values, reconcileServerQuizSession: (_owner, canonical) => canonical,
+    normalizeSessions: values => values, reconcileServerQuizSessionDurably: async (_owner, canonical) => canonical,
     fetchWithClientTimeout: async (_url, request) => {
       const requestSession = JSON.parse(request.body).sessions[0]; events.requests.push(requestSession);
       if (state.outcome === 'pending') await new Promise(resolve => { state.release = resolve; });

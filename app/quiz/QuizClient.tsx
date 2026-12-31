@@ -87,6 +87,7 @@ import {
   mergeQuestionExplanationOverrides,
   mergeCompletedQuestionHistoryFromSessionsForUser,
   queuePendingCompletedSessionUploadForUser,
+  stageDurableCompletionForUser,
   saveCompletedSession,
   saveCurrentSession,
   saveQuestionExplanationOverride,
@@ -1988,7 +1989,8 @@ function OwnerQuizPage() {
       const prefix=`user-${authSession.user.id}:`;
       const pendingId=completedSessionWithEliminations.id.startsWith(prefix)?completedSessionWithEliminations.id:!completedSessionWithEliminations.id.startsWith('user-')?prefix+completedSessionWithEliminations.id:null;
       if(!pendingId){setCompletionNotice("回合與目前登入帳號不符，未送出交卷。");completingIds.current.delete(completionKey);setIsSubmittingAnswer(false);return;}
-      if(!queuePendingCompletedSessionUploadForUser(authSession.user.id,{...completedSessionWithEliminations,id:pendingId})){setCompletionNotice("本機儲存空間不足，請保留此頁，交卷尚未送出。");completingIds.current.delete(completionKey);setIsSubmittingAnswer(false);return;}
+      if(!await stageDurableCompletionForUser(authSession.user.id,{...completedSessionWithEliminations,id:pendingId})){setCompletionNotice("本機儲存空間不足，請保留此頁，交卷尚未送出。");completingIds.current.delete(completionKey);setIsSubmittingAnswer(false);return;}
+      if(getActiveStorageUser()!==authSession.user.id){completingIds.current.delete(completionKey);setIsSubmittingAnswer(false);return;}
       setCompletionNotice("正在確認交卷；作答已保留在本機。");
       try{
         const accepted=await pushCompletedSessionToSupabase(completedSessionWithEliminations);

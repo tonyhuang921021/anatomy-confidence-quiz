@@ -26,7 +26,9 @@ import type {
   VisitorStats
 } from "@/types/quiz";
 import {
-  reconcileServerQuizSession,
+  reconcileServerQuizSessionDurably,
+  hydrateCompletionJournalForUser,
+  stageDurableCompletionForUser,
   compactGeneratedQuestionsForStorage,
   compactQuestionForStorage,
   compactSessionForStorage,
@@ -1151,7 +1153,7 @@ async function syncSessionsThroughServer(
     const ownerMatch=/^user-([0-9a-f-]{36}):/.exec(value.id);
     if(!ownerMatch)throw Error('COMPLETION_SCOPE_MISMATCH');
     let canonical=acceptCanonicalCompletion(normalizeSessions([value])[0]);
-    if(proposal.completedAt||canonical.completedAt)canonical=reconcileServerQuizSession(ownerMatch[1],canonical,proposal)??canonical;
+    if(proposal.completedAt||canonical.completedAt)canonical=await reconcileServerQuizSessionDurably(ownerMatch[1],canonical,proposal)??canonical;
     reconciled.push(canonical);
   }
   if (!response.ok || !payload?.ok) {
@@ -2800,6 +2802,7 @@ export async function syncLocalCompletedSessionsForCurrentUser(
   userId: string,
   options: CompletedSessionSyncOptions = {}
 ) {
+  await hydrateCompletionJournalForUser(userId);
   const uploadAllPending = options.uploadAllPending === true;
   const hydrateRemoteHistory = options.hydrateRemoteHistory ?? !uploadAllPending;
   const readRemoteOnly = options.readRemoteOnly === true;
@@ -3205,7 +3208,7 @@ export async function pushCompletedSessionToSupabase(session: QuizSession) {
   if (data.user) {
     const canonicalSessions = canonicalizeSessionsForUser(data.user.id, [session]);
     if(session.answerEdits){
-      queuePendingCompletedSessionUploadForUser(data.user.id,canonicalSessions);
+      for (const proposal of canonicalSessions) if (!await stageDurableCompletionForUser(data.user.id,proposal)) throw Error("COMPLETION_OUTBOX_STORAGE_FULL");
       const resolved=await syncSessionsThroughServer(canonicalSessions);
       const accepted=resolved.find(s=>s.id===canonicalSessions[0].id&&isAcceptedCompletion(s));
       if(!accepted)throw Error('COMPLETION_NOT_ACCEPTED');
