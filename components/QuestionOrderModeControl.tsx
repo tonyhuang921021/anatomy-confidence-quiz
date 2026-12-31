@@ -58,6 +58,7 @@ type QuestionOrderModeControlProps = {
   onChange: (mode: QuestionOrderMode) => void;
   className?: string;
   compact?: boolean;
+  recentDescription?: string;
 };
 
 const MODE_DESCRIPTION: Record<QuestionOrderMode, string> = {
@@ -69,14 +70,15 @@ export function QuestionOrderModeControl({
   mode,
   onChange,
   className = "",
-  compact = false
+  compact = false,
+  recentDescription
 }: QuestionOrderModeControlProps) {
   return (
     <div className={`${compact ? "grid content-start gap-2" : "flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between"} ${className}`}>
       <div className="min-w-0">
         <p className={compact ? "text-xs font-semibold text-slate-500" : "text-sm font-semibold text-ink"}>做題順序</p>
         {compact ? null : (
-          <p className="mt-1 text-sm leading-6 text-slate-500">{MODE_DESCRIPTION[mode]}</p>
+          <p className="mt-1 text-sm leading-6 text-slate-500">{mode === "recent" && recentDescription ? recentDescription : MODE_DESCRIPTION[mode]}</p>
         )}
       </div>
       <div
@@ -110,7 +112,7 @@ export function QuestionOrderModeControl({
         </button>
       </div>
       {compact ? (
-        <p className="text-xs leading-5 text-slate-500">{MODE_DESCRIPTION[mode]}</p>
+        <p className="text-xs leading-5 text-slate-500">{mode === "recent" && recentDescription ? recentDescription : MODE_DESCRIPTION[mode]}</p>
       ) : null}
     </div>
   );

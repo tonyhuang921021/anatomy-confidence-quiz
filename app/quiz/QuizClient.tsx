@@ -1880,7 +1880,8 @@ function OwnerQuizPage() {
       {
         ...settings,
         questionCount: nextBatchSize
-      }
+      },
+      { historyQuestions: sourcePool }
     ).filter((id) => !loadedQuestionIds.has(id));
 
     if (batchQuestionIds.length === 0) return null;

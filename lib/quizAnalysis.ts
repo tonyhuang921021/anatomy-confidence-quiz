@@ -1029,50 +1029,171 @@ function getPrioritizedFreshPool(
   return [...unseen, ...seen];
 }
 
+type AdaptivePracticeHistorySession = {
+  attempts: Attempt[];
+  settings?: QuizSettings;
+};
+
+type AdaptivePracticeOptions = {
+  /** Full selected pool, including earlier questions in incremental sessions. */
+  historyQuestions?: Question[];
+  now?: number;
+  random?: () => number;
+};
+
+const HOUR = 60 * 60 * 1000;
+const DAY = 24 * HOUR;
+
+function getTaiwanStudyDay(timestamp: number) {
+  return Math.floor((timestamp + 8 * HOUR) / DAY);
+}
+
+/**
+ * A bounded, confidence-aware interval heuristic; not a trained recall model.
+ * Same-day rehearsal does not advance the spaced-retrieval streak.
+ */
+function buildAdaptiveHistory(
+  questions: Question[],
+  sessions: AdaptivePracticeHistorySession[],
+  now: number
+) {
+  const allowed = new Set(questions.map((question) => question.id));
+  const attemptsByQuestion = new Map<string, Map<number, { time: number; risk: number }>>();
+  for (const session of sessions) {
+    const confidenceAvailable =
+      session.settings?.mode !== "simulation" || session.settings.enableConfidenceCalibration !== false;
+    for (const attempt of session.attempts) {
+      if (!allowed.has(attempt.questionId) || !isAnsweredAttempt(attempt)) continue;
+      const parsed = Date.parse(attempt.answeredAt);
+      // Unknown or future timestamps cannot establish mastery or cooldown.
+      const time = Number.isFinite(parsed) && parsed <= now ? parsed : 0;
+      const confidence = confidenceAvailable ? attempt.confidence : undefined;
+      const risk = !attempt.isCorrect ? 3
+        : typeof confidence === "number" && confidence <= 2 ? 2
+        : typeof confidence === "number" && confidence === 3 ? 1.5
+        : confidence === 4 || confidence === 5 ? 0
+        : 1;
+      const bucket = attemptsByQuestion.get(attempt.questionId) ?? new Map();
+      // Duplicate cached copies are one retrieval; conflicting copies are conservative.
+      const previous = bucket.get(time);
+      if (!previous || previous.risk < risk) bucket.set(time, { time, risk });
+      attemptsByQuestion.set(attempt.questionId, bucket);
+    }
+  }
+  const result = new Map<string, { risk: number; dueAt: number; lastAt: number; interval: number }>();
+  attemptsByQuestion.forEach((bucket, id) => {
+    const attempts = Array.from(bucket.values()).sort((a, b) => a.time - b.time);
+    let spacedSuccesses = 0;
+    let lastSpacedAt = -Infinity;
+    for (const attempt of attempts) {
+      if (attempt.risk > 0 || attempt.time === 0) {
+        spacedSuccesses = 0;
+        lastSpacedAt = -Infinity;
+      } else if (
+        spacedSuccesses === 0 ||
+        (getTaiwanStudyDay(attempt.time) !== getTaiwanStudyDay(lastSpacedAt) &&
+          attempt.time - lastSpacedAt >= 12 * HOUR)
+      ) {
+        spacedSuccesses += 1;
+        lastSpacedAt = attempt.time;
+      }
+    }
+    const latest = attempts[attempts.length - 1];
+    const interval = latest.risk === 3 ? HOUR / 2
+      : latest.risk >= 1.5 ? 4 * HOUR
+      : latest.risk === 1 ? DAY
+      : [1, 1, 3, 7, 14][Math.min(spacedSuccesses, 4)] * DAY;
+    result.set(id, {
+      risk: latest.risk,
+      dueAt: latest.time === 0 ? 0 : latest.time + interval,
+      lastAt: latest.time,
+      interval
+    });
+  });
+  return result;
+}
+
 function getRecentInterleavedPracticeIds(
   questions: Question[],
-  allSessions: { attempts: Attempt[] }[],
-  questionMap: Map<string, Question>
+  allSessions: AdaptivePracticeHistorySession[],
+  options: AdaptivePracticeOptions = {}
 ) {
-  const historyMap = buildQuestionHistoryMap(allSessions);
-  const byRecentYear = [...questions].sort(
-    (left, right) =>
-      (right.sourceYear ?? 0) - (left.sourceYear ?? 0) ||
-      (right.sourceRound ?? 0) - (left.sourceRound ?? 0) ||
-      (left.originalQuestionNumber ?? Number.MAX_SAFE_INTEGER) -
-        (right.originalQuestionNumber ?? Number.MAX_SAFE_INTEGER) ||
-      left.id.localeCompare(right.id)
-  );
-  const unseenIds = interleaveQuestionIdsByPaper(
-    byRecentYear.filter((question) => !historyMap.has(question.id)).map((question) => question.id),
-    questionMap
-  );
-  const seenIds = interleaveQuestionIdsByPaper(
-    byRecentYear.filter((question) => historyMap.has(question.id)).map((question) => question.id),
-    questionMap
-  );
-  const mixedIds: string[] = [];
-  const unseenBurstSizes = [2, 3];
-  let unseenIndex = 0;
-  let seenIndex = 0;
-  let burstIndex = 0;
-
-  while (unseenIndex < unseenIds.length && seenIndex < seenIds.length) {
-    const burstSize = unseenBurstSizes[burstIndex % unseenBurstSizes.length];
-    for (let index = 0; index < burstSize && unseenIndex < unseenIds.length; index += 1) {
-      mixedIds.push(unseenIds[unseenIndex]);
-      unseenIndex += 1;
-    }
-    mixedIds.push(seenIds[seenIndex]);
-    seenIndex += 1;
-    burstIndex += 1;
+  const now = options.now ?? Date.now();
+  const random = options.random ?? Math.random;
+  const historyQuestions = options.historyQuestions ?? questions;
+  const history = buildAdaptiveHistory(historyQuestions, allSessions, now);
+  // Use one observation per question, not one per attempt: repeated wrong answers
+  // to a single question cannot monopolize a chapter's allocation.
+  type RiskBucket = { count: number; risk: number };
+  const chapterRisk = new Map<string, RiskBucket>();
+  const sectionRisk = new Map<string, RiskBucket>();
+  const global: RiskBucket = { count: 0, risk: 0 };
+  const chapterKey = (q: Question) => JSON.stringify([q.subject, q.chapter]);
+  const sectionKey = (q: Question) => q.primaryTag?.trim()
+    ? JSON.stringify([q.subject, "tag", q.primaryTag.trim()])
+    : JSON.stringify([q.subject, "section", q.chapter, q.section]);
+  const addRisk = (map: Map<string, RiskBucket>, key: string, risk: number) => {
+    const bucket = map.get(key) ?? { count: 0, risk: 0 };
+    bucket.count += 1;
+    bucket.risk += risk;
+    map.set(key, bucket);
+  };
+  const analyzed = new Set<string>();
+  for (const question of historyQuestions) {
+    if (analyzed.has(question.id)) continue;
+    analyzed.add(question.id);
+    const record = history.get(question.id);
+    if (!record) continue;
+    const risk = record.risk / 3;
+    global.count += 1;
+    global.risk += risk;
+    addRisk(chapterRisk, chapterKey(question), risk);
+    addRisk(sectionRisk, sectionKey(question), risk);
   }
+  const posterior = (bucket: RiskBucket | undefined, prior: number, strength: number) =>
+    ((bucket?.risk ?? 0) + prior * strength) / ((bucket?.count ?? 0) + strength);
+  const overallRisk = posterior(global, 0.4, 8);
+  const newestYear = questions.reduce((max, q) => Math.max(max, q.sourceYear ?? 0), 0);
+  const recency = (q: Question) => q.sourceYear ? Math.max(0, 1 - (newestYear - q.sourceYear) / 10) : 0;
+  const fresh = questions.filter((q) => !history.has(q.id)).map((q) => {
+    // Hierarchical smoothing limits overreacting to one wrong answer.
+    const chapter = posterior(chapterRisk.get(chapterKey(q)), overallRisk, 5);
+    const weakness = posterior(sectionRisk.get(sectionKey(q)), chapter, 4);
+    const weight = (1 + 2 * weakness) * (1 + 0.4 * recency(q));
+    // Weighted random sampling without replacement: every fresh question retains a chance.
+    return { q, key: -Math.log(Math.max(Number.EPSILON, Math.min(1 - Number.EPSILON, random()))) / weight };
+  }).sort((a, b) => a.key - b.key || a.q.id.localeCompare(b.q.id)).map(({ q }) => q.id);
 
-  return [
-    ...mixedIds,
-    ...unseenIds.slice(unseenIndex),
-    ...seenIds.slice(seenIndex)
-  ];
+  const due: { id: string; score: number; lastAt: number }[] = [];
+  const cooling: { id: string; dueAt: number; risk: number; lastAt: number }[] = [];
+  for (const q of questions) {
+    const record = history.get(q.id);
+    if (!record) continue;
+    if (record.dueAt <= now) {
+      // Prioritize errors, uncertainty, and overdue reviews; recent-year bonus is bounded.
+      const overdue = Math.min(3, Math.log1p(Math.max(0, now - record.dueAt) / record.interval));
+      due.push({ id: q.id, score: 1.5 * record.risk + overdue + 0.4 * recency(q), lastAt: record.lastAt });
+    } else {
+      cooling.push({ id: q.id, ...record });
+    }
+  }
+  due.sort((a, b) => b.score - a.score || a.lastAt - b.lastAt || a.id.localeCompare(b.id));
+  cooling.sort((a, b) => a.dueAt - b.dueAt || b.risk - a.risk || a.lastAt - b.lastAt || a.id.localeCompare(b.id));
+
+  // Keep the established 2–3 fresh : 1 review cadence only while reviews are due.
+  // When all reviews are cooling down, use fresh questions first. Fill from
+  // cooling questions only after the eligible fresh and due pools are exhausted.
+  const mixed: string[] = [];
+  let freshIndex = 0;
+  let dueIndex = 0;
+  let burst = 2;
+  while (freshIndex < fresh.length && dueIndex < due.length) {
+    mixed.push(...fresh.slice(freshIndex, freshIndex + burst));
+    freshIndex += burst;
+    mixed.push(due[dueIndex++].id);
+    burst = burst === 2 ? 3 : 2;
+  }
+  return [...mixed, ...fresh.slice(freshIndex), ...due.slice(dueIndex).map(({ id }) => id), ...cooling.map(({ id }) => id)];
 }
 
 function getRepeatAwarePool(
@@ -1255,8 +1376,9 @@ function filterQuestionPool(questions: Question[], settings: QuizSettings) {
 
 export function createQuestionOrder(
   questions: Question[],
-  allSessions: { attempts: Attempt[] }[],
-  settings: QuizSettings
+  allSessions: AdaptivePracticeHistorySession[],
+  settings: QuizSettings,
+  adaptiveOptions: AdaptivePracticeOptions = {}
 ) {
   const customQuestionIds = settings.customQuestionIds ?? [];
   if (settings.preserveCustomQuestionOrder && customQuestionIds.length > 0) {
@@ -1283,7 +1405,7 @@ export function createQuestionOrder(
   const allQuestionMap = new Map(questions.map((question) => [question.id, question] as const));
   if (settings.mode === "random" && settings.questionOrderMode === "recent") {
     return keepFollowUpQuestionsTogether(
-      getRecentInterleavedPracticeIds(sourcePool, allSessions, allQuestionMap),
+      getRecentInterleavedPracticeIds(sourcePool, allSessions, adaptiveOptions),
       allQuestionMap,
       requestedCount
     );

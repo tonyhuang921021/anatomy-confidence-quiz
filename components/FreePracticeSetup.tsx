@@ -228,6 +228,7 @@ export function FreePracticeSetup({
             <QuestionOrderModeControl
               mode={orderMode}
               onChange={onOrderModeChange}
+              recentDescription="優先練習弱項新題，適時穿插錯題及需複習的考古題。"
               compact
             />
           </div>

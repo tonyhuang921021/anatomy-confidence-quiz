@@ -97,12 +97,13 @@ test("近年穿插模式真的每兩到三題未做題插入一題近期複習",
   const questions = [...unseenQuestions, recentSeen, olderSeen];
   const order = createQuestionOrder(
     questions,
-    [{ attempts: [makeAttempt(recentSeen.id, 0), makeAttempt(olderSeen.id, 1)] }],
+    [{ attempts: [makeAttempt(recentSeen.id, 0), makeAttempt(olderSeen.id, 0)] }],
     {
       ...baseSettings,
       questionCount: questions.length,
       questionOrderMode: "recent"
-    }
+    },
+    { now: Date.UTC(2026, 0, 10), random: () => 0.5 }
   );
 
   assert.equal(order[2], recentSeen.id);
@@ -326,4 +327,131 @@ test("AI prompt 會保留模擬考作答時打叉排除的選項", () => {
   });
 
   assert.match(prompt, /作答時打叉排除：C、D/);
+});
+
+const TEST_NOW = Date.parse("2026-12-31T03:00:00Z");
+const HOUR_MS = 60 * 60 * 1000;
+const DAY_MS = 24 * HOUR_MS;
+const recentSettings = { ...baseSettings, questionOrderMode: "recent" as const };
+const eventAt = (questionId: string, hoursAgo: number, correct = true, confidence: Attempt["confidence"] = 4): Attempt => ({
+  ...makeAttempt(questionId, 0),
+  answeredAt: new Date(TEST_NOW - hoursAgo * HOUR_MS).toISOString(),
+  selectedAnswer: correct ? "A" : "B",
+  isCorrect: correct,
+  confidence
+});
+const adaptive = (questions: Question[], attempts: Attempt[], count: number, random = () => 0.5) =>
+  createQuestionOrder(questions, [{ attempts }], { ...recentSettings, questionCount: count }, { now: TEST_NOW, random });
+
+test("近年穿插：錯題和猜對題到期優先，剛答對不強迫重複", () => {
+  const questions = ["wrong", "guess", "uncertain", "mastered", "recent", ...Array.from({ length: 12 }, (_, i) => "fresh-" + i)].map(id => makeQuestion(id, 2026));
+  const order = adaptive(questions, [
+    eventAt("wrong", 2, false), eventAt("guess", 5, true, 1),
+    eventAt("uncertain", 6, true, 3),
+    eventAt("mastered", 72), eventAt("mastered", 24),
+    eventAt("recent", 1)
+  ], 11);
+  assert.equal(order[2], "wrong");
+  assert.ok(order.includes("guess"));
+  assert.ok(order.includes("uncertain"));
+  assert.ok(!order.includes("mastered"));
+  assert.ok(!order.includes("recent"));
+  assert.equal(new Set(order).size, 11);
+});
+
+test("不同天連續答對才延長間隔，同日重做或 duplicate 不會進階", () => {
+  const questions = ["spaced", "same-day", "duplicate", ...Array.from({ length: 8 }, (_, i) => "fresh-" + i)].map(id => makeQuestion(id, 2026));
+  const sameDay = eventAt("duplicate", 30);
+  const order = adaptive(questions, [
+    eventAt("spaced", 60), eventAt("spaced", 30),
+    eventAt("same-day", 31), eventAt("same-day", 30),
+    sameDay, sameDay, sameDay
+  ], 8);
+  assert.ok(!order.includes("spaced"));
+  assert.ok(order.includes("same-day"));
+  assert.ok(order.includes("duplicate"));
+});
+
+test("答錯重置熟練 streak；隔幾回後仍有複習機會", () => {
+  const questions = ["lapse", "mastered", ...Array.from({ length: 6 }, (_, i) => "fresh-" + i)].map(id => makeQuestion(id, 2026));
+  const history = [
+    eventAt("lapse", 240), eventAt("lapse", 168), eventAt("lapse", 72), eventAt("lapse", 1, false),
+    eventAt("mastered", 240), eventAt("mastered", 168), eventAt("mastered", 72)
+  ];
+  const order = adaptive(questions, history, 6);
+  assert.equal(order[2], "lapse");
+  assert.ok(!order.includes("mastered"));
+  const later = createQuestionOrder(questions, [{ attempts: history }], { ...recentSettings, questionCount: 8 }, { now: TEST_NOW + 14 * DAY_MS, random: () => 0.5 });
+  assert.ok(later.includes("mastered"));
+});
+
+test("近年穿插：全部熟練但尚未到期，仍能補足使用者需求，不刪題", () => {
+  const questions = Array.from({ length: 20 }, (_, i) => makeQuestion("q-" + i, 2026));
+  const history = questions.map(q => eventAt(q.id, 1));
+  const order = adaptive(questions, history, 20);
+  assert.equal(order.length, 20);
+  assert.equal(new Set(order).size, 20);
+});
+
+test("近年穿插：大量弱項證據提高新題比例，但其他章節仍有機會", () => {
+  const questions = ["weak", "strong"].flatMap(chapter => Array.from({ length: 60 }, (_, i) => ({
+    ...makeQuestion(chapter + "-" + i, 2026),
+    chapter, section: chapter
+  })));
+  const attempts = questions.filter(q => Number(q.id.split("-")[1]) < 20)
+    .map(q => eventAt(q.id, 0.1, q.chapter === "strong"));
+  let weak = 0, strong = 0;
+  let seed = 97;
+  const rng = () => ((seed = (Math.imul(1664525, seed) + 1013904223) >>> 0) / 2 ** 32);
+  for (let i = 0; i < 200; i++) {
+    for (const id of adaptive(questions, attempts, 10, rng)) {
+      if (id.startsWith("weak-")) weak++;
+      else strong++;
+      assert.ok(Number(id.split("-")[1]) >= 20, "cooling question must not displace fresh ones");
+    }
+  }
+  assert.ok(weak > strong * 1.3, `weak=${weak} strong=${strong}`);
+  assert.ok(strong > 250, `strong=${strong}`);
+  console.log(`weakness-weighted synthetic sample: weak=${weak}, strong=${strong}`);
+});
+
+test("近年穿插：連續刷六回前四十題不被單一熟練題佔據；完整題池可覆蓋", () => {
+  const questions = Array.from({ length: 60 }, (_, i) => makeQuestion("q-" + i, 2026 - (i % 10)));
+  const attempts: Attempt[] = [];
+  const allIds = new Set<string>();
+  for (let i = 0; i < 6; i++) {
+    const order = adaptive(questions, attempts, 10);
+    assert.equal(order.length, 10);
+    assert.equal(new Set(order).size, 10);
+    assert.ok(order.every(id => !allIds.has(id)), "new questions available, completed ones cooling");
+    order.forEach(id => { allIds.add(id); attempts.push(eventAt(id, 0.1)); });
+  }
+  assert.equal(allIds.size, 60);
+});
+
+test("近年穿插：冷啟動、年份篩選與同一題池補滿", () => {
+  const questions = Array.from({ length: 100 }, (_, i) => makeQuestion("q-" + i, i % 2 ? 2026 : 2021));
+  const order = createQuestionOrder(questions, [], { ...recentSettings, questionCount: 100, yearFrom: 115, yearTo: 115 }, { now: TEST_NOW, random: () => 0.5 });
+  assert.equal(order.length, 50);
+  assert.equal(new Set(order).size, 50);
+  assert.ok(order.every(id => Number(id.split("-")[1]) % 2 === 1));
+});
+
+test("近年穿插：連續載入批次保留已做題的弱點證據但不會抽回已載入題", () => {
+  const all = ["weak", "strong"].flatMap(chapter => Array.from({ length: 12 }, (_, i) => ({ ...makeQuestion(chapter + "-" + i, 2026), chapter, section: chapter })));
+  const loaded = all.filter(q => Number(q.id.split("-")[1]) < 6);
+  const remaining = all.filter(q => !loaded.includes(q));
+  const order = createQuestionOrder(remaining, [{ attempts: loaded.map(q => eventAt(q.id, 1, q.chapter === "strong")) }], { ...recentSettings, questionCount: 4 }, { now: TEST_NOW, random: () => 0.5, historyQuestions: all });
+  assert.ok(order.every(id => id.startsWith("weak-") && Number(id.split("-")[1]) >= 6));
+});
+
+test("相同正式考點標籤即使舊章節名稱不同，也可利用弱點證據", () => {
+  const weak = Array.from({ length: 6 }, (_, i) => ({ ...makeQuestion("history-" + i, 2026), chapter: "歷史章", primaryTag: "解剖學－骨盆與會陰" }));
+  const strong = Array.from({ length: 6 }, (_, i) => ({ ...makeQuestion("stable-" + i, 2026), chapter: "歷史章", primaryTag: "解剖學－頭頸" }));
+  const fresh = [
+    { ...makeQuestion("new-pelvis", 2026), chapter: "其他章", primaryTag: "解剖學－骨盆與會陰" },
+    { ...makeQuestion("new-head", 2026), chapter: "其他章", primaryTag: "解剖學－頭頸" }
+  ];
+  const order = adaptive([...weak, ...strong, ...fresh], [...weak.map(q => eventAt(q.id, 0.1, false)), ...strong.map(q => eventAt(q.id, 0.1))], 2);
+  assert.deepEqual(order, ["new-pelvis", "new-head"]);
 });
