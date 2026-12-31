@@ -72,7 +72,7 @@ const selectableSubjects = enabledSubjects.filter(
 export default function StartPage() {
   const router = useRouter();
   const { user, syncVersion } = useAuth();
-  const { mode: orderMode, setMode: setOrderMode, prioritizeUnseen } = useQuestionOrderMode("unseen");
+  const { mode: orderMode, setMode: setOrderMode, prioritizeUnseen } = useQuestionOrderMode("unseen", true);
   const cloudHistoryHydrating = useCloudHistoryHydration(true, { readRemoteOnly: true });
   const stepHeadingRef = useRef<HTMLHeadingElement | null>(null);
   const med1Subjects = selectableSubjects.filter((item) => MED1_SUBJECTS.includes(item.subject));

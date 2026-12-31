@@ -62,6 +62,8 @@
     "lib/questionSearch.test.ts",
     "lib/quizAnalysis.ts",
     "lib/quizAnalysis.selection.test.ts",
+    "lib/questionPrediction.test.ts",
+    "lib/questionPredictionBacktest.ts",
     "lib/relatedQuestions.ts",
     "lib/relatedQuestions.test.ts",
     "lib/aiSimulationPaperV2.test.ts",

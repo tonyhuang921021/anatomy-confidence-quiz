@@ -18,6 +18,7 @@ import {
 } from "../types/quiz";
 import { normalizePracticeYearRange } from "./practiceYears";
 import { getOfficialPaperKey } from "./officialPaperIdentity";
+import { buildWrongPredictionOrder, type PredictionOptions } from "./questionPrediction";
 
 type SectionAggregate = {
   chapter: string;
@@ -1035,12 +1036,7 @@ type AdaptivePracticeHistorySession = {
   aggregateOnly?: boolean;
 };
 
-type AdaptivePracticeOptions = {
-  /** Full selected pool, including earlier questions in incremental sessions. */
-  historyQuestions?: Question[];
-  now?: number;
-  random?: () => number;
-};
+type AdaptivePracticeOptions = PredictionOptions;
 
 const HOUR = 60 * 60 * 1000;
 const DAY = 24 * HOUR;
@@ -1404,6 +1400,37 @@ export function createQuestionOrder(
 
   const requestedCount = normalizeQuestionCount(settings.questionCount, sourcePool.length);
   const allQuestionMap = new Map(questions.map((question) => [question.id, question] as const));
+  if (settings.mode === "random" && settings.questionOrderMode === "prediction") {
+    const prediction = buildWrongPredictionOrder(sourcePool, allSessions, {
+      ...adaptiveOptions,
+      historyQuestions: adaptiveOptions.historyQuestions ?? questions
+    });
+    // Focus on unseen questions; after five fresh items, optionally insert
+    // one due wrong or uncertain retrieval. Use existing review ordering for
+    // all remaining seen items once fresh questions are exhausted.
+    const seen = sourcePool.filter(q => prediction.seenIds.has(q.id));
+    const fallback = seen.length > 0 ? getRecentInterleavedPracticeIds(seen, allSessions, {
+      ...adaptiveOptions, historyQuestions: adaptiveOptions.historyQuestions ?? questions
+    }) : [];
+    const now = adaptiveOptions.now ?? Date.now();
+    const reviewHistory = buildAdaptiveHistory(adaptiveOptions.historyQuestions ?? questions, allSessions, now);
+    const due = fallback.filter(id => {
+      const record = reviewHistory.get(id);
+      return record && record.dueAt <= now && record.risk >= 1.5;
+    });
+    const mixed: string[] = [];
+    let dueIndex = 0;
+    for (let i = 0; i < prediction.ids.length; i++) {
+      mixed.push(prediction.ids[i]);
+      if ((i + 1) % 5 === 0 && dueIndex < due.length) mixed.push(due[dueIndex++]);
+    }
+    const inserted = new Set(due.slice(0, dueIndex));
+    return keepFollowUpQuestionsTogether(
+      [...mixed, ...fallback.filter(id => !inserted.has(id))],
+      new Map(sourcePool.map(q => [q.id, q])),
+      requestedCount
+    );
+  }
   if (settings.mode === "random" && settings.questionOrderMode === "recent") {
     return keepFollowUpQuestionsTogether(
       getRecentInterleavedPracticeIds(sourcePool, allSessions, adaptiveOptions),

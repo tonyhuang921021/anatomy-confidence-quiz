@@ -198,3 +198,12 @@ test("沒有瀏覽器環境時，無法交接的巨大資料仍明確回報錯�
   const href = buildNewQuizHref(hugeSettings);
   assert.match(href, /startSettingsError=too-large/);
 });
+
+test("錯題預測的模式與固定／不限題數都能由 URL 往返", () => {
+  for (const stopAfterReview of [false, true]) {
+    const settings: QuizSettings = {mode:"random",questionCount:20,subjectFilter:"解剖學",
+      questionOrderMode:"prediction",stopAfterReview,excludeAiGenerated:true,yearFrom:2021,yearTo:2026};
+    const decoded = resolveStartSettingsFromSearchParams(getHrefSearchParams(buildNewQuizHref(settings))).settings;
+    assert.deepEqual(decoded, settings);
+  }
+});

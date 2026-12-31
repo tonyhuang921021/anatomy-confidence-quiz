@@ -94,7 +94,7 @@ export function FreePracticeSetup({
     : availableQuestionCount < questionCount
       ? `${fixedQuestionCount} 題（本範圍）`
       : `${questionCount} 題一輪`;
-  const orderSummary = orderMode === "unseen" ? "未做優先" : "近年穿插";
+  const orderSummary = orderMode === "unseen" ? "未做優先" : orderMode === "prediction" ? "錯題預測" : "近年穿插";
 
   return (
     <section
@@ -229,6 +229,7 @@ export function FreePracticeSetup({
               mode={orderMode}
               onChange={onOrderModeChange}
               recentDescription="優先練習弱項新題，適時穿插錯題及需複習的考古題。"
+              allowPrediction
               compact
             />
           </div>

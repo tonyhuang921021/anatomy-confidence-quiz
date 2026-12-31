@@ -284,10 +284,11 @@ test("一般練習先選範圍，設定需要時再展開", async ({ page }) => 
   await expect(settings.getByRole("combobox", { name: "結束年份" })).toBeVisible();
   await expect(settings.getByRole("combobox", { name: "每輪題數" })).toBeVisible();
   const orderButtons = settings.getByRole("group", { name: "選擇做題順序" }).getByRole("button");
-  await expect(orderButtons).toHaveCount(2);
+  await expect(orderButtons).toHaveCount(3);
   await expect(orderButtons.nth(0)).toHaveText("未做優先");
   await expect(orderButtons.nth(0)).toHaveAttribute("aria-pressed", "true");
   await expect(orderButtons.nth(1)).toHaveText("近年穿插");
+  await expect(orderButtons.nth(2)).toHaveText("錯題預測");
   await expect(settings.getByRole("combobox", { name: "每輪題數" }).locator('option[value="all"]')).toHaveCount(0);
 
   await settings.getByRole("button", { name: "不限題數" }).click();
@@ -1272,4 +1273,33 @@ test("複習頁不會進入重複更新迴圈", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "錯題複習與沒信心題" })).toBeVisible();
   await page.waitForTimeout(1_500);
   expect(updateDepthWarnings).toEqual([]);
+});
+
+test("錯題預測在自由做題出現、重新整理後保留，並傳到普通測驗", async ({page}) => {
+  await page.goto("/start",{waitUntil:"domcontentloaded"});
+  await waitForShellReady(page);
+  const selectAnatomy=async()=>{
+    await page.locator(".quiz-setup-group button[aria-pressed]").filter({hasText:"解剖學"}).first().click();
+    await page.getByRole("region",{name:"已選範圍"}).getByRole("button",{name:"下一步"}).click();
+    return page.getByRole("region",{name:"解剖學自由做題設定"});
+  };
+  let setup=await selectAnatomy();
+  await setup.getByRole("button",{name:"調整設定"}).click();
+  await setup.getByRole("combobox",{name:"每輪題數"}).selectOption("5");
+  await setup.getByRole("button",{name:"錯題預測"}).click();
+  await expect(setup.getByRole("button",{name:"錯題預測"})).toHaveAttribute("aria-pressed","true");
+  await page.reload({waitUntil:"domcontentloaded"});
+  await waitForShellReady(page);
+  setup=await selectAnatomy();
+  await expect(setup.getByText(/5 題一輪・錯題預測/)).toBeVisible();
+  await setup.getByRole("button",{name:"調整設定"}).click();
+  await expect(setup.getByRole("button",{name:"錯題預測"})).toHaveAttribute("aria-pressed","true");
+  await setup.getByRole("button",{name:"開始 5 題",exact:true}).click();
+  await expect(page).toHaveURL(/\/quiz\?resume=1&sessionId=/);
+  await expect.poll(()=>page.evaluate(()=>{
+    const raw=localStorage.getItem("anatomy-confidence-current-session:guest");
+    if(!raw)return null;
+    const session=JSON.parse(raw);
+    return {mode:session.settings.questionOrderMode,questionCount:session.questionOrder.length};
+  })).toEqual({mode:"prediction",questionCount:5});
 });

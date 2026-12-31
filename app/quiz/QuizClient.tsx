@@ -74,6 +74,8 @@ import {
   getRequestedResumeStatus
 } from "@/lib/quizSessionNavigation";
 import { resolveStartSettingsFromSearchParams } from "@/lib/startSettingsUrl";
+import { loadQuestionSearchRankings } from "@/lib/questionSearchRankings";
+import type { QuestionDifficultyEvidence } from "@/lib/questionPrediction";
 import {
   applyQuestionExplanationOverride,
   clearMatchingCurrentSessions,
@@ -462,7 +464,8 @@ function createSession(
   questions: Question[],
   completedSessions: { attempts: Attempt[] }[],
   settings: QuizSettings,
-  classificationOverrides: Record<string, QuestionClassificationOverride> = {}
+  classificationOverrides: Record<string, QuestionClassificationOverride> = {},
+  difficultyEvidence?: QuestionDifficultyEvidence
 ): QuizSession {
   const normalizedSettings = { ...DEFAULT_QUIZ_SETTINGS, ...settings };
   const localQuestionSet = selectLocalQuestionSet(
@@ -502,7 +505,7 @@ function createSession(
       ? [...effectiveQuestions]
           .sort((left, right) => (left.originalQuestionNumber ?? 0) - (right.originalQuestionNumber ?? 0))
           .map((question) => question.id)
-      : createQuestionOrder(effectiveQuestions, completedSessions, questionOrderSettings);
+      : createQuestionOrder(effectiveQuestions, completedSessions, questionOrderSettings, { difficultyEvidence });
   const selectedQuestionMap = new Map(
     effectiveQuestions.map((question) => [question.id, question] as const)
   );
@@ -830,6 +833,7 @@ function OwnerQuizPage() {
   const questionTopRef = useRef<HTMLDivElement | null>(null);
   const contentTopRef = useRef<HTMLDivElement | null>(null);
   const initializedSessionRef = useRef(false);
+  const predictionDifficultyRef = useRef<QuestionDifficultyEvidence | undefined>();
   const completedSessionIdsRef = useRef(new Set<string>());
   const deferredCurrentSessionSaveRef = useRef<number | null>(null);
   const deferredCurrentSessionRef = useRef<QuizSession | null>(null);
@@ -1160,8 +1164,16 @@ function OwnerQuizPage() {
             canReuseExisting &&
             !shouldInvalidateExistingSimulationSession);
         const completedHistorySessions = loadCompletedHistorySessionsForUser(authSession?.user?.id, {
-          adaptiveTimeline: savedSettings.mode === "random" && savedSettings.questionOrderMode === "recent"
+          adaptiveTimeline: savedSettings.mode === "random" && (savedSettings.questionOrderMode === "recent" || savedSettings.questionOrderMode === "prediction")
         });
+        const predictionSettings = shouldReuseExisting ? existing?.settings : savedSettings;
+        if (predictionSettings?.mode === "random" && predictionSettings.questionOrderMode === "prediction") {
+          // Existing 15-minute ranking cache, only for the opted-in third mode.
+          // Slow, unavailable or degraded public stats never block practice.
+          const rankings = await withTimeoutFallback(loadQuestionSearchRankings(), 1200, null);
+          if (cancelled) return;
+          if (rankings && !rankings.degraded) predictionDifficultyRef.current = rankings.rankings;
+        }
         const questionOrderHistory =
           existing && existing.attempts.length > 0 && !existing.completedAt
             ? [...completedHistorySessions, existing]
@@ -1174,7 +1186,8 @@ function OwnerQuizPage() {
                 : getQuestionBankBySubjectFilter(savedSettings.subjectFilter ?? "解剖學", loadedOverrides),
               questionOrderHistory,
               savedSettings,
-              loadedOverrides
+              loadedOverrides,
+              predictionDifficultyRef.current
             );
 
         if (!nextSession || (nextSession.questionOrder?.length ?? 0) === 0) {
@@ -1876,7 +1889,7 @@ function OwnerQuizPage() {
     if (nextBatchSize <= 0) return null;
 
     const completedHistorySessions = loadCompletedHistorySessionsForUser(authSession?.user?.id, {
-      adaptiveTimeline: settings.mode === "random" && settings.questionOrderMode === "recent"
+      adaptiveTimeline: settings.mode === "random" && (settings.questionOrderMode === "recent" || settings.questionOrderMode === "prediction")
     });
     const batchQuestionIds = createQuestionOrder(
       remainingPool,
@@ -1885,7 +1898,7 @@ function OwnerQuizPage() {
         ...settings,
         questionCount: nextBatchSize
       },
-      { historyQuestions: sourcePool }
+      { historyQuestions: sourcePool, difficultyEvidence: predictionDifficultyRef.current }
     ).filter((id) => !loadedQuestionIds.has(id));
 
     if (batchQuestionIds.length === 0) return null;

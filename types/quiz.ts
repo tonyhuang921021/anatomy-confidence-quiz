@@ -112,7 +112,7 @@ export type QuizMode =
   | "custom_paper";
 
 export type SubjectFilter = SubjectName | "全部";
-export type QuestionOrderMode = "recent" | "unseen";
+export type QuestionOrderMode = "recent" | "unseen" | "prediction";
 export type SimulationFeedbackMode = "full" | "answer_only" | "none";
 export type SimulationPaperMode = "random_set" | "past_paper" | "ai_paper" | "random_past_paper";
 
